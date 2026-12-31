@@ -1915,9 +1915,12 @@ void DeclarationBinder::declare_copies(std::uint32_t record) {
             types.record_at(record).trivial_copy = plain;
         }
         // `= default` for one that cannot exist deletes it too ([dcl.fct.def.default]).
-        const std::vector<std::uint32_t> written = !assign   ? types.record_at(record).constructors
-                                                   : assigns ? types.record_at(record).methods["operator="]
-                                                             : std::vector<std::uint32_t>{};
+        std::vector<std::uint32_t> written;
+        if (!assign) {
+            written = types.record_at(record).constructors;
+        } else if (assigns) {
+            written = types.record_at(record).methods["operator="];
+        }
         for (const std::uint32_t id : written) {
             FunctionInfo& fn = ctx_.functions[id];
             if ((fn.implicit == copy && !of.uncopied.empty()) || (fn.implicit == move && !of.movable)) {
