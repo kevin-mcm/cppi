@@ -116,7 +116,7 @@ private:
     static BStmt stmt(SourceRange range, auto node) {
         BStmt s;
         s.range = range;
-        s.node = std::move(node);
+        s.node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
         return s;
     }
     /// Element `index` of an array lvalue.

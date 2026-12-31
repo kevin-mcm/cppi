@@ -69,6 +69,7 @@ struct TypeInfo {
     bool target_const = false;  ///< pointer/reference to const
     std::uint32_t count = 0;    ///< Array: number of elements (0 = unknown bound); Reference: 1 for `&&`
     std::uint32_t decl = 0;     ///< Enum/Record: index in the TypeTable's enum/record list
+    std::uint32_t depth = 0;    ///< types one inside another: pointees, elements, template arguments
 };
 
 }  // namespace cppi::sema

@@ -75,6 +75,7 @@ Every class lives in its own file named after it (`FeatureGate.hpp` / `FeatureGa
 | `InitializerBinder` | Every form of initialization and the matching destruction, including base and virtual base subobjects. |
 | `OverloadResolver` | Ranks candidates (exact, promotion, conversion, user-defined) and picks the best or reports an ambiguity. |
 | `TemplateEngine` | Function, class and member templates with deduction and defaults, generic lambdas, and C++20 concepts. |
+| `PendingBodies` | The bodies of template functions and implicit copies, bound on their first use through a queue, not one inside another. |
 | `TypeTable` / `TypeResolver` | Interned types and the C++ rules about them; written types to `TypeRef`s. |
 | `SymbolTable` / `MemberLookup` / `ClassHierarchy` | Scopes and namespaces; member lookup through bases; base subobject offsets and the diamond. |
 | `ConstEvaluator` | Constant expressions (array sizes, `case` labels, `static_assert`, template arguments). |
@@ -122,7 +123,11 @@ The parser does not fail on valid code that cannot run yet. Instead, it records 
 
 ## Templates and concepts
 
-A template is instantiated on demand, where it was declared: its home scopes are made visible again with the template parameters bound to concrete types, and the result is an ordinary function or class. Concepts are templates whose body is a boolean expression. Checking one binds that expression in a *trial*: the diagnostic sink is muted, and the concept holds only if the expression binds without errors and is constantly true. A `requires (T a) { ... }` expression works the same way, requirement by requirement. An instance created during a trial that had errors is forgotten, so a real use later reports them. When overloads tie, a candidate whose template has constraints beats an unconstrained one with the same parameters.
+A template is instantiated on demand, where it was declared: its home scopes are made visible again with the template parameters bound to concrete types, and the result is an ordinary function or class. Concepts are templates whose body is a boolean expression. Checking one binds that expression in a *trial*: the diagnostic sink is muted, and the concept holds only if the expression binds without errors and is constantly true. A `requires (T a) { ... }` expression works the same way, requirement by requirement. An instance created during a trial that had errors is forgotten, so a real use later reports them.
+
+The body of a template function is bound only when something uses it, so a trial never binds one, and so are implicit copies. `PendingBodies` binds them from a queue: `sum<1000>` needs `sum<999>`, but does not bind it inside its own body, so a chain of instances takes no machine stack. What still nests is counted by `Nesting`, the same on every platform: classes (a member needs its complete type) and functions whose return type is `auto` (only the body says it). Templates that need one another without end give E0243 `template-too-deep` when they reach one of the limits: instances one after another, instances in all, types one inside another, or nesting.
+
+ When overloads tie, a candidate whose template has constraints beats an unconstrained one with the same parameters.
 
 ## Exceptions
 

@@ -174,6 +174,8 @@ public:
     /// DiagCode::DesignatorOrder (E0242); args: member (a designated initializer
     /// out of declaration order, repeated, or mixed with undesignated ones).
     [[nodiscard]] static Diagnostic designator_order(SourceRange range, const std::string& member);
+    /// DiagCode::TemplateTooDeep (E0243); args: template.
+    [[nodiscard]] static Diagnostic template_too_deep(SourceRange range, const std::string& name);
 
     // --- 5xx undefined behavior ----------------------------------------------
     /// Any 5xx diagnostic whose only arguments are given here.

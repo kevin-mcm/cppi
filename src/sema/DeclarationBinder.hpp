@@ -21,7 +21,6 @@
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -75,11 +74,6 @@ public:
     /// `site`: the code that needs it, where errors in it are reported.
     [[nodiscard]] std::uint32_t implicit_default_constructor(std::uint32_t record, SourceRange site);
 
-    /// Binds the body of `function` if it is an implicit copy or move that
-    /// nothing had used yet: a class may hold something that cannot be copied
-    /// as long as nobody copies it. `site` is the use, where its errors are reported.
-    void define_if_implicit(std::uint32_t function, SourceRange site);
-
     /// The entry of BoundProgram::thrown for exceptions of `type`.
     [[nodiscard]] std::uint32_t thrown_index(TypeRef type);
 
@@ -88,6 +82,7 @@ public:
 
     /// Instantiates a function template's declaration (template parameters
     /// are already visible as types); returns its function id.
+    /// Its body is not bound: see define_body().
     std::optional<std::uint32_t> instantiate_function(const ast::FunctionDecl& decl, std::string display,
                                                       const std::function<void(std::uint32_t)>& registered);
     /// What instantiate_method() needs to instantiate a generic lambda's operator().
@@ -128,6 +123,14 @@ public:
     /// Binds a function's body (parameters, statements, implicit parts of
     /// constructors and destructors).
     void define_body(std::uint32_t id, const ast::FunctionDecl* decl);
+    /// Places `this`, the result slot and the parameters of `id` in the frame, and names them.
+    [[nodiscard]] std::vector<ParamSlot> bind_parameters(std::uint32_t id);
+    /// What a constructor, destructor or implicit member function does before its written body.
+    void bind_members_part(const FunctionInfo& info, const ast::FunctionDecl* decl, std::vector<BStmt>& out);
+    /// Reports a path of `info` that returns nothing, unless its body `failed`; `main` returns 0.
+    void check_returns(const FunctionInfo& info, bool failed, std::vector<BStmt>& out);
+    /// True for `auto f() { ... }`: only the body says what it returns.
+    [[nodiscard]] static bool deduces_return(const ast::FunctionDecl& decl);
 
     /// While set, bind_record leaves the bodies of the non-virtual member
     /// functions written in the class unbound and appends them here: a class
@@ -186,6 +189,8 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
+    /// RecordInfo::plain_init of `type` or, for an array, of its elements.
+    [[nodiscard]] bool plain_init(TypeRef type) const;
     /// Whether an argument of `T x(args);` can be the type of a parameter instead.
     [[nodiscard]] bool names_type(const ast::Expr& e) const;
     /// Whether `e` in `T(e)` can be the name of a parameter of type T: `a`, `a[3]`, `f(int)`.
@@ -193,8 +198,11 @@ private:
     /// Decides whether copies are plain cell copies and, if not, declares the
     /// implicit copy and move members ([class.copy.ctor], [class.copy.assign]);
     /// a copy that cannot exist is declared deleted. Their bodies are bound on
-    /// first use (define_if_implicit).
+    /// first use (PendingBodies).
     void declare_copies(std::uint32_t record);
+    /// The body of `function`, an implicit copy or move, waits for its first use:
+    /// a class may hold something that cannot be copied as long as nobody copies it.
+    void defer_copy(std::uint32_t function);
     /// How a function takes an object of its own class, if that is all it takes.
     enum class Takes : std::uint8_t { Other, Copy, Move };
     /// See Takes; `type` is the class.
@@ -240,8 +248,6 @@ private:
     /// The player's `main`, if declared.
     std::optional<std::uint32_t> main_;
     bool deduce_next_ = false;  ///< the next define_body deduces its return type
-    /// Implicit copies and moves whose body is bound on first use.
-    std::set<std::uint32_t> pending_copies_;
     /// Bodies written for defaulted comparisons (kept: the bound tree points into them).
     std::deque<std::vector<ast::Stmt>> synthesized_;
     const std::vector<TypeRef>* generic_autos_ = nullptr;  ///< types for `auto` parameters being resolved

@@ -324,6 +324,10 @@ Diagnostic DiagnosticFactory::designator_order(SourceRange range, const std::str
     return make(DiagCode::DesignatorOrder, range, {{"member", member}});
 }
 
+Diagnostic DiagnosticFactory::template_too_deep(SourceRange range, const std::string& name) {
+    return make(DiagCode::TemplateTooDeep, range, {{"template", name}});
+}
+
 Diagnostic DiagnosticFactory::constraints_not_satisfied(SourceRange range, std::string_view function,
                                                         std::optional<std::string> constraint) {
     std::vector<DiagArg> args{{"function", std::string(function)}};

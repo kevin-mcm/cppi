@@ -11,6 +11,8 @@
 
 #include <cppi/SourceRange.hpp>
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -20,12 +22,18 @@ namespace cppi::sema {
 class LibraryScope {
 public:
     /// `entry`: the library template instance being bound, named for notes ("std::sort<P>").
-    LibraryScope(AnalysisContext& ctx, SourceRange site, std::string entry = {})
-        : ctx_(ctx), previous_site_(ctx.library_site), previous_entry_(ctx.library_entry) {
+    /// `user`: the player's function that uses it, if it is not the one being bound now.
+    LibraryScope(AnalysisContext& ctx, SourceRange site, std::string entry = {},
+                 std::optional<std::uint32_t> user = std::nullopt)
+        : ctx_(ctx),
+          previous_site_(ctx.library_site),
+          previous_entry_(ctx.library_entry),
+          previous_user_(ctx.library_user) {
         if (ctx_.library_depth == 0) {
             // Used from an implicit member function, which has no lines of its own.
             ctx_.library_site = site.begin.line != 0 ? site : ctx_.implicit_site;
             ctx_.library_entry = std::move(entry);
+            ctx_.library_user = user ? *user : ctx_.player_function();
         }
         ++ctx_.library_depth;
         ctx_.features.suspend(true);
@@ -39,6 +47,7 @@ public:
         --ctx_.library_depth;
         ctx_.library_site = previous_site_;
         ctx_.library_entry = std::move(previous_entry_);
+        ctx_.library_user = previous_user_;
         ctx_.features.suspend(ctx_.library_depth > 0);
     }
 
@@ -49,6 +58,8 @@ private:
     SourceRange previous_site_;
     /// Entry to restore.
     std::string previous_entry_;
+    /// User to restore.
+    std::uint32_t previous_user_;
 };
 
 }  // namespace cppi::sema

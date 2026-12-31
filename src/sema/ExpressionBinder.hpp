@@ -133,7 +133,7 @@ public:
         e->type = type;
         e->lvalue = lvalue;
         e->range = range;
-        e->node = std::move(node);
+        e->node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
         return e;
     }
     /// A constant of `type` with the given bits.
@@ -148,6 +148,8 @@ public:
 private:
     /// Binds `expr` by node type (the work behind bind()).
     BExprPtr bind_node(const ast::Expr& expr, Use use);
+    /// An expression without operands (a literal, a name, `this`): out of bind_node(), which nests.
+    BExprPtr bind_leaf(const ast::Expr& expr, Use use);
 
     /// An integer literal, typed as the standard says (`int`, `long`, unsigned...).
     BExprPtr int_literal(const ast::IntLiteral& lit, SourceRange range);

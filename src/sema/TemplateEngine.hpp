@@ -97,21 +97,36 @@ public:
     [[nodiscard]] std::optional<TypeRef> instantiate_library(std::string_view name, const std::vector<TypeRef>& args,
                                                              SourceRange range);
 
-    /// Binds the body of `function` if it is a member of a class template
-    /// instance not defined yet (members are defined on first use); `site`
-    /// is the use, where errors inside the standard library are reported.
-    void define_if_pending(std::uint32_t function, SourceRange site);
-
 private:
-    /// A member function of a class template instance whose body is bound on first use.
-    struct PendingMember {
-        std::uint32_t template_id = 0;            ///< the class template
-        std::vector<TypeRef> args;                ///< its arguments
-        TypeRef type = 0;                         ///< the instance
-        const ast::FunctionDecl* decl = nullptr;  ///< the member's declaration
+    /// What the body of a template's instance needs to be bound on first use.
+    struct PendingBody {
+        std::uint32_t template_id = 0;  ///< the template (for a member of a class template, the class)
+        std::vector<TypeRef> args;      ///< its arguments
+        std::optional<TypeRef> type;    ///< the class instance, for its members
+        std::string library_entry;      ///< its name in notes, if it is the library's ("std::sort<P>")
     };
-    /// Function id -> its pending body.
-    std::map<std::uint32_t, PendingMember> pending_;
+    /// Leaves the body of `function` for its first use.
+    void defer_body(std::uint32_t function, const ast::FunctionDecl* decl, PendingBody pending);
+    /// display() for a new instance of `t`, or nullopt after giving up (E0243) if one
+    /// more is too much: templates that need one another without end.
+    [[nodiscard]] std::optional<std::string> name_instance(const TemplateInfo& t, const std::vector<TypeRef>& args,
+                                                           SourceRange range);
+    /// Gives up on `t` (E0243).
+    void give_up(const TemplateInfo& t, SourceRange range) const;
+    /// Instances made so far.
+    std::size_t instances_ = 0;
+    /// Instances in one program: two versions that need two more each never end,
+    /// however short the chains are.
+    static constexpr std::size_t kMaxInstances = 10000;
+    /// Types one inside another in a template argument (`Box<Box<Box<int>>>`: 3).
+    static constexpr std::uint32_t kMaxTypeDepth = 128;
+    /// Longest name of an instance: `pair<T, T>` inside itself doubles it each time.
+    static constexpr std::size_t kMaxName = 1U << 16;
+    /// Cells of a class made of classes inside classes, more than kDeepType: the
+    /// same doubling.
+    static constexpr std::uint32_t kMaxDeepCells = 1U << 16;
+    /// See kMaxDeepCells.
+    static constexpr std::uint32_t kDeepType = 8;
 
     /// Template parameter name -> deduced type.
     using Bindings = std::map<std::string, TypeRef, std::less<>>;

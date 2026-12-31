@@ -13,6 +13,7 @@
 #include "sema/InitializerBinder.hpp"
 #include "sema/LibraryScope.hpp"
 #include "sema/OverloadResolver.hpp"
+#include "sema/PendingBodies.hpp"
 #include "sema/StatementBinder.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "sema/TypeResolver.hpp"
@@ -33,6 +34,7 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::Tr
     StatementBinder statements(ctx);
     DeclarationBinder declarations(ctx);
     TemplateEngine templates(ctx);
+    PendingBodies bodies(ctx);
     ctx.type_resolver = &type_resolver;
     ctx.expressions = &expressions;
     ctx.initializers = &initializers;
@@ -40,6 +42,8 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::Tr
     ctx.statements = &statements;
     ctx.declarations = &declarations;
     ctx.templates = &templates;
+    ctx.bodies = &bodies;
+    ctx.interpreter.before_call([&bodies](std::uint32_t function) { bodies.define(function); });
 
     // Function 0 is the script: the top-level statements, in order.
     FunctionInfo script;

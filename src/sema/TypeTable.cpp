@@ -6,6 +6,7 @@
 
 #include "sema/TypeTable.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace cppi::sema {
@@ -24,6 +25,7 @@ TypeRef TypeTable::intern(TypeInfo info) {
         return it->second;
     }
     const auto ref = static_cast<TypeRef>(types_.size());
+    info.depth = types_[info.target].depth + 1;
     types_.push_back(info);
     interned_.emplace(key, ref);
     return ref;
@@ -54,7 +56,12 @@ TypeRef TypeTable::function_type(TypeRef result, const std::vector<TypeRef>& par
         return it->second;
     }
     const auto ref = static_cast<TypeRef>(types_.size());
-    types_.push_back(TypeInfo{TypeKind::Function, 0, false, 0, static_cast<std::uint32_t>(signatures_.size())});
+    std::uint32_t depth = types_[result].depth;
+    for (const TypeRef param : params) {
+        depth = std::max(depth, types_[param].depth);
+    }
+    types_.push_back(
+        TypeInfo{TypeKind::Function, 0, false, 0, static_cast<std::uint32_t>(signatures_.size()), depth + 1});
     signatures_.push_back(key);
     function_types_.emplace(std::move(key), ref);
     return ref;
@@ -71,9 +78,9 @@ TypeRef TypeTable::add_enum(EnumInfo info) {
     return ref;
 }
 
-TypeRef TypeTable::add_record(RecordInfo info) {
+TypeRef TypeTable::add_record(RecordInfo info, std::uint32_t depth) {
     const auto ref = static_cast<TypeRef>(types_.size());
-    types_.push_back(TypeInfo{TypeKind::Record, 0, false, 0, static_cast<std::uint32_t>(records_.size())});
+    types_.push_back(TypeInfo{TypeKind::Record, 0, false, 0, static_cast<std::uint32_t>(records_.size()), depth});
     records_.push_back(std::move(info));
     record_types_.push_back(ref);
     return ref;

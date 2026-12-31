@@ -31,6 +31,7 @@ struct FunctionContext {
     bool has_this = true;                      ///< false in static member functions
     std::optional<std::uint32_t> result_slot;  ///< records returned through a hidden pointer
     bool deduce_return = false;                ///< lambdas without `-> T`: the first return decides
+    bool trial = false;                        ///< bound during a trial: what it uses waits (see PendingBodies)
 
     /// Temporaries with destructors created by the expression being bound;
     /// the statement destroys them at the end of the full-expression.

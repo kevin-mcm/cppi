@@ -9,6 +9,7 @@
 #include "support/Overloaded.hpp"
 
 #include <bit>
+#include <utility>
 #include <variant>
 
 namespace cppi::sema {
@@ -49,6 +50,14 @@ std::optional<std::int64_t> ConstexprInterpreter::call(std::uint32_t function, c
         return std::nullopt;
     }
     const FunctionInfo& fn = functions_[function];
+    if (fn.is_constexpr && before_call_) {
+        // Binding a body evaluates its own constants, with their own limits.
+        const std::uint32_t steps = std::exchange(steps_, 0);
+        const std::uint32_t depth = std::exchange(depth_, 0);
+        before_call_(function);
+        steps_ = steps;
+        depth_ = depth;
+    }
     const BoundFunction& bound = program_.functions[function];
     const bool has_this = fn.record && !fn.is_static;
     if (!fn.is_constexpr || !fn.defined || has_this || !types_.is_scalar(fn.return_type) ||

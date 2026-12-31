@@ -9,6 +9,7 @@
 #include "sema/ExpressionBinder.hpp"
 #include "sema/LvalueCloner.hpp"
 #include "sema/NameSuggester.hpp"
+#include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -652,6 +653,10 @@ bool InitializerBinder::init_virtual_bases(const BExpr& target, std::uint32_t re
 
 bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool fresh_local, SourceRange range,
                                            std::vector<BStmt>& out, bool complete) {
+    const Nesting nesting(ctx_);  // a member of a member of...
+    if (ctx_.gave_up()) {
+        return false;
+    }
     TypeTable& types = ctx_.types;
     if (types.is_array(type)) {
         const TypeInfo info = types.info(type);
@@ -688,6 +693,9 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
     }
     if (fresh_local) {
         out.push_back(stmt(range, BUninit{LvalueCloner::clone(*target), types.cells(type)}));
+    }
+    if (info.plain_init) {
+        return true;
     }
     if (complete && info.has_header) {
         out.push_back(stmt(range, BInitHeaders{LvalueCloner::clone(*target), types.info(type).decl}));

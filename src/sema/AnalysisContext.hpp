@@ -37,6 +37,7 @@ class DeclarationBinder;
 class ExpressionBinder;
 class InitializerBinder;
 class OverloadResolver;
+class PendingBodies;
 class StatementBinder;
 class TemplateEngine;
 class TypeResolver;
@@ -74,18 +75,17 @@ public:
     void report(Diagnostic d) {
         // Problems inside the standard library prelude are reported where the
         // player's code used it.
-        if (library_depth > 0 && library_site.begin.line != 0) {
+        const bool in_library = library_depth > 0 && library_site.begin.line != 0;
+        if (in_library) {
             d.range = library_site;
-            // Seen from the player's code, two uses of one missing operator in
-            // the library (pair's < compares `first` twice) are one problem.
-            // (While muted, a trial must still count every error.)
-            if (!sink.muted() && sink.has(d)) {
-                return;
-            }
         } else if (d.range.begin.line == 0 && implicit_site.begin.line != 0) {
             d.range = implicit_site;
         }
-        sink.report(std::move(d));
+        // Seen from the player's code, two uses of one missing operator in the
+        // library (pair's < compares `first` twice) are one problem, and so is
+        // the same mistake in two instances of a template.
+        const bool in_instance = fn != nullptr && functions[fn->function].instance;
+        sink.report(std::move(d), in_library || in_instance);
     }
 
     /// False, after reporting E0304, if `symbol` is a library name that a later
@@ -97,6 +97,30 @@ public:
         report(
             detail::DiagnosticFactory::library_requires_standard(range, "std::" + std::string(name), *symbol->since));
         return false;
+    }
+
+    /// Reports that templates need one another without end (E0243) and gives up:
+    /// nothing that follows is bound or reported. `user` is the player's function
+    /// that asks for one more, at `range`: it names the error if it was made from
+    /// a template; else the class or function it asks for, `name`, does.
+    void give_up(SourceRange range, std::uint32_t user, const std::string& name) {
+        if (gave_up()) {
+            return;
+        }
+        const std::string& endless = functions[user].instance ? functions[user].name : name;
+        const auto args = endless.starts_with("operator") ? std::string::npos : endless.find('<');
+        const int muted = sink.suspend_mute();
+        report(detail::DiagnosticFactory::template_too_deep(range, endless.substr(0, args)));
+        sink.resume_mute(muted);
+        sink.close();
+    }
+    /// True after give_up().
+    [[nodiscard]] bool gave_up() const noexcept { return sink.closed(); }
+
+    /// The player's function whose body is being bound (0: none, the script); inside
+    /// the library, the one that uses it.
+    [[nodiscard]] std::uint32_t player_function() const {
+        return library_depth > 0 ? library_user : (fn != nullptr ? fn->function : 0);
     }
 
     /// Cells in the current function's frame.
@@ -130,10 +154,13 @@ public:
     /// The function whose body is being bound; null outside functions.
     FunctionContext* fn = nullptr;
     std::set<std::uint32_t> called;  ///< user functions some call targets (undefined ones are errors)
+    int nesting = 0;                 ///< constructs being bound inside one another (see Nesting)
     int library_depth = 0;           ///< > 0 while binding the standard library prelude
     SourceRange library_site;        ///< the player's code that caused the current library binding
     /// The library template instance that code used ("std::sort<P>"), if any.
     std::string library_entry;
+    /// The player's function that code is in (0: the script).
+    std::uint32_t library_user = 0;
     /// While binding an implicit member function (no lines of its own): the
     /// player's code that needed it, where its errors are reported.
     SourceRange implicit_site;
@@ -150,6 +177,8 @@ public:
     TypeResolver* type_resolver = nullptr;
     /// Picks overloads.
     OverloadResolver* overloads = nullptr;
+    /// Binds function bodies on first use.
+    PendingBodies* bodies = nullptr;
     /// Instantiates templates.
     TemplateEngine* templates = nullptr;
 };

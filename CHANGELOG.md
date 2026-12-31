@@ -11,6 +11,11 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
   - `= default` works for moves, and a class with a move of its own has no implicit copies;
   - an `operator=` for another type (`operator=(int)`) no longer hides the implicit copy assignment: it gave E0203.
 - `int b(twice(a));` is a variable, not a function, when `twice` or `a` is not a type: with a function, a template, a lambda or `std::move`, with subscripts (`twice(list[0])`), and with several variables in one line (`Barn a(n), b(twice(n));`). It gave E0231, or E0303 for several. `Barn b(Hay());` stays a function, as in C++.
+- Templates that need one another without end (`template <class T> int g(T t) { Box<T> next; return g(next); }`) give the new E0243 `template-too-deep`, at the line that asks for the next one. They closed the program that uses cppi, or never finished compiling. The limits are in [docs/diagnostics.md](docs/diagnostics.md).
+- The body of a template function is bound when something uses it, as in C++:
+  - a concept that asks whether `f(a)` is valid no longer fails because of a mistake in the body of `f`;
+  - long chains of instances (`sum<1000>()`) need no machine stack.
+- The same mistake in several instances of a template is reported once.
 
 ## [1.0.0] - 2026-11-22
 

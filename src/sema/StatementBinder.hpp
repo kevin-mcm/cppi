@@ -46,7 +46,7 @@ private:
     static BStmt wrap(SourceRange range, auto node) {
         BStmt s;
         s.range = range;
-        s.node = std::move(node);
+        s.node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
         return s;
     }
     /// A sub-statement (if/loop body) in its own scope.
@@ -63,8 +63,26 @@ private:
     BExprPtr braced_range(const ast::InitList& list, SourceRange range);
     /// Condition with an optional declaration; declarations go into `pre`.
     std::optional<BExpr> bind_condition(const ast::Condition& c, std::vector<BStmt>& pre);
+    // A template that returns `auto` is bound while its caller is (Nesting), so
+    // what these steps need after the statements inside is kept in functions of
+    // its own, off the stack meanwhile.
+
+    /// What does not nest in a function: jumps, and what declares something other than a variable.
+    void bind_other(const ast::Stmt& stmt, std::vector<BStmt>*& out);
+    /// False, after reporting E0231, if `what` is not declared at namespace scope.
+    [[nodiscard]] bool at_top_level(SourceRange range, const char* what) const;
+    /// Reports that `what` cannot be declared here.
+    void reject(SourceRange range, const char* what) const;
+    /// A `{ ... }` inside another block.
+    void bind_nested_block(const ast::Block& block, SourceRange range, std::vector<BStmt>& out);
+    /// `break` or `continue`.
+    void bind_jump(bool is_break, SourceRange range, std::vector<BStmt>& out) const;
+    /// `using std::cout;` or `using namespace std;`.
+    void bind_using(const ast::UsingDecl& u, SourceRange range);
     /// `if` / `if constexpr`.
     void bind_if(const ast::IfStmt& s, SourceRange range, std::vector<BStmt>& out);
+    /// Adds a bound `if` to `out`, in the block of what its condition declares (`outer`).
+    static void add_if(BIf node, BBlock outer, SourceRange range, std::vector<BStmt>& out);
     /// `while`.
     void bind_while(const ast::WhileStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// `do ... while`.
@@ -78,6 +96,12 @@ private:
                               std::vector<BStmt>& out);
     /// `return`.
     void bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
+    /// The first `return` of a lambda without `-> T` or an `auto` function: it decides the type.
+    void bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
+    /// Adds the evaluation of `value` to `out`.
+    static void add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out);
+    /// Adds the return of `value` (null: none) to `out`; temporaries from `mark` on are destroyed.
+    void add_return(BExprPtr value, std::size_t mark, SourceRange range, std::vector<BStmt>& out) const;
     /// `switch`.
     void bind_switch(const ast::SwitchStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// `static_assert`: evaluated now.

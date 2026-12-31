@@ -13,6 +13,7 @@
 #include <cppi/Diagnostic.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <string>
@@ -54,7 +55,7 @@ struct CatchClauseInfo {
 
 /// The whole analyzed program, ready for code generation.
 struct BoundProgram {
-    std::vector<BoundFunction> functions;  ///< [0] is the script (top-level statements)
+    std::deque<BoundFunction> functions;  ///< [0] is the script (a deque: references stay valid)
     /// Size of the global area.
     std::uint32_t global_cells = 0;
     /// Global variables, for debuggers.

@@ -101,6 +101,9 @@ struct RecordInfo {
     bool trivial_copy = true;
     /// Assignments are plain cell copies (no operator= runs anywhere inside).
     bool trivial_assign = true;
+    /// Creating one without an initializer does nothing: there is no constructor,
+    /// member initializer or header anywhere inside.
+    bool plain_init = false;
 
     /// Has a header cell (it, or a base, declares virtual functions or has
     /// virtual bases). The header lives at offset 0 of the subobject.

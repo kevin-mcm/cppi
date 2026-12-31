@@ -59,6 +59,7 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0240 | `instantiated-from` | `function` | *Note* after an error inside the standard library: the library function (`std::sort<pair<int, int>>`) the player's code at this location used. |
 | E0241 | `narrowing` | `from`, `to` | A conversion inside braces that may lose information, which C++11 forbids: `int{2.5}`, `int a[] = {2.5};`, `std::vector<int> v = {1.5};`. From a floating type to an integer always, and between integer types or to a floating type unless the value is a constant that fits. Not before C++11. |
 | E0242 | `designator-order` | `member` | A C++20 designated initializer out of place: `{.y = 2, .x = 5}` (not in declaration order), `{.x = 1, .x = 2}` (repeated), or `{.x = 1, 2}` (some elements designated and some not). `member` is the designator. A designator naming no member is E0218. |
+| E0243 | `template-too-deep` | `template` | The instances of a template need one another without end (`template <class T> int g(T t) { Box<T> b; return g(b); }`), or too many: more than 1024 one after another, more than 10000 in all, or types more than 128 deep one inside another (`Box<Box<Box<int>>>` is 3 deep). The case that stops it is probably missing. With `auto` as the return type, which is known only after binding the body, about 100 one inside another fit. It is reported where the template asks for the next one, and the analysis ends there. |
 
 ## 3xx · Language features
 

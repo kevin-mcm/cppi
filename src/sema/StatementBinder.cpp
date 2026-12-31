@@ -11,6 +11,7 @@
 #include "sema/InitializerBinder.hpp"
 #include "sema/Intrinsics.hpp"
 #include "sema/LvalueCloner.hpp"
+#include "sema/Nesting.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "sema/TypeResolver.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -166,11 +167,19 @@ BStmtPtr StatementBinder::bind_substatement(const ast::Stmt* stmt, SourceRange r
         bind(*stmt, current);
         ctx_.symbols.pop();
     }
-    out->node = std::move(block);
+    out->node.emplace<BBlock>(std::move(block));
     return out;
 }
 
 void StatementBinder::bind(const ast::Stmt& stmt, std::vector<BStmt>*& out) {
+    const bool loop =
+        std::holds_alternative<ast::ForStmt>(stmt.node) || std::holds_alternative<ast::RangeForStmt>(stmt.node) ||
+        std::holds_alternative<ast::WhileStmt>(stmt.node) || std::holds_alternative<ast::DoWhileStmt>(stmt.node) ||
+        std::holds_alternative<ast::SwitchStmt>(stmt.node) || std::holds_alternative<ast::TryStmt>(stmt.node);
+    const Nesting nesting(ctx_, loop ? 3 : 1);
+    if (ctx_.gave_up()) {
+        return;
+    }
     if (!ctx_.features.admit(stmt.uses)) {
         ctx_.declarations->poison(stmt);
         return;
@@ -185,96 +194,114 @@ void StatementBinder::bind(const ast::Stmt& stmt, std::vector<BStmt>*& out) {
         std::holds_alternative<ast::FunctionDef>(stmt.node);  // `T x(n);` in a block
     std::vector<BStmt>* const first_out = out;
     const std::size_t first = out->size();
-    std::visit(
-        detail::Overloaded{
-            [&](const ast::ExprStmt& s) { bind_expression(s, range, *out); },
-            [&](const ast::DeclStmt& s) { ctx_.declarations->bind_variables(s, range, out); },
-            [&](const ast::Block& b) { out->push_back(wrap(range, bind_block(b, range))); },
-            [&](const ast::IfStmt& s) { bind_if(s, range, *out); },
-            [&](const ast::WhileStmt& s) { bind_while(s, range, *out); },
-            [&](const ast::DoWhileStmt& s) { bind_do(s, range, *out); },
-            [&](const ast::ForStmt& s) { bind_for(s, range, *out); },
-            [&](const ast::RangeForStmt& s) { bind_range_for(s, range, *out); },
-            [&](const ast::BreakStmt&) {
-                if (ctx_.fn->breakable_depth == 0) {
-                    ctx_.report(DiagnosticFactory::misplaced_jump(range, "break"));
-                    return;
-                }
-                out->push_back(wrap(range, BBreak{}));
-            },
-            [&](const ast::ContinueStmt&) {
-                if (ctx_.fn->loop_depth == 0) {
-                    ctx_.report(DiagnosticFactory::misplaced_jump(range, "continue"));
-                    return;
-                }
-                out->push_back(wrap(range, BContinue{}));
-            },
-            [&](const ast::ReturnStmt& s) { bind_return(s, range, *out); },
-            [&](const ast::ThrowStmt& s) { bind_throw(s, range, *out); },
-            [&](const ast::TryStmt& s) { bind_try(s, range, *out); },
-            [&](const ast::SwitchStmt& s) { bind_switch(s, range, *out); },
-            [&](const ast::StaticAssert& s) { bind_static_assert(s, range); },
-            [&](const ast::FunctionDef& f) {
-                if (const ast::DeclStmt* object = ctx_.declarations->as_object_declaration(f.decl)) {
-                    ctx_.declarations->bind_variables(*object, range, out);
-                    return;
-                }
-                if (!ctx_.symbols.at_global_scope()) {
-                    ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "function definition"));
-                    return;
-                }
-                ctx_.declarations->bind_function(f.decl, range);
-            },
-            [&](const ast::RecordDef& r) { ctx_.declarations->bind_record(r, range, out); },
-            [&](const ast::EnumDef& e) { ctx_.declarations->bind_enum(e, range); },
-            [&](const ast::AliasDecl& a) { ctx_.declarations->bind_alias(a, range); },
-            [&](const ast::TemplateDecl& t) {
-                if (!ctx_.symbols.at_global_scope()) {
-                    ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "template"));
-                    return;
-                }
-                ctx_.templates->declare(t, range);
-            },
-            [&](const ast::NamespaceDef& ns) {
-                if (!ctx_.symbols.at_global_scope()) {
-                    ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "namespace"));
-                    return;
-                }
-                ctx_.symbols.enter_namespace(ns.name, ns.name_range);
-                for (const auto& inner : ns.body) {
-                    bind(inner, out);
-                }
-                ctx_.symbols.leave_namespace();
-            },
-            [&](const ast::UsingDecl& u) {
-                if (u.directive) {
-                    std::vector<std::string> path = u.scope;
-                    path.push_back(u.name);
-                    Scope* ns = ctx_.symbols.find_namespace(path);
-                    if (ns == nullptr) {
-                        ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
-                        return;
-                    }
-                    ctx_.symbols.current().add_using(ns);
-                    return;
-                }
-                Symbol* target = ctx_.symbols.lookup_qualified(u.scope, u.name);
-                if (target == nullptr) {
-                    ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
-                    return;
-                }
-                if (ctx_.symbols.current().add(u.name, *target) == nullptr) {
-                    ctx_.report(DiagnosticFactory::redefinition(range, u.name));
-                }
-            },
-            [&](const ast::ConceptDef& c) {
-                ctx_.report(DiagnosticFactory::declaration_not_allowed(c.name_range, "concept without template"));
-            },
-            [&](const ast::Unsupported& u) { ctx_.features.explain(u, range); },
-        },
-        stmt.node);
+    std::visit(detail::Overloaded{
+                   [&](const ast::ExprStmt& s) { bind_expression(s, range, *out); },
+                   [&](const ast::DeclStmt& s) { ctx_.declarations->bind_variables(s, range, out); },
+                   [&](const ast::Block& b) { bind_nested_block(b, range, *out); },
+                   [&](const ast::IfStmt& s) { bind_if(s, range, *out); },
+                   [&](const ast::WhileStmt& s) { bind_while(s, range, *out); },
+                   [&](const ast::DoWhileStmt& s) { bind_do(s, range, *out); },
+                   [&](const ast::ForStmt& s) { bind_for(s, range, *out); },
+                   [&](const ast::RangeForStmt& s) { bind_range_for(s, range, *out); },
+                   [&](const ast::ReturnStmt& s) { bind_return(s, range, *out); },
+                   [&](const ast::ThrowStmt& s) { bind_throw(s, range, *out); },
+                   [&](const ast::TryStmt& s) { bind_try(s, range, *out); },
+                   [&](const ast::SwitchStmt& s) { bind_switch(s, range, *out); },
+                   [&](const auto&) { bind_other(stmt, out); },
+               },
+               stmt.node);
     if (simple && first_out->size() > first) {
         (*first_out)[first].counted = true;
+    }
+}
+
+void StatementBinder::bind_other(const ast::Stmt& stmt, std::vector<BStmt>*& out) {
+    const SourceRange range = stmt.range;
+    std::visit(detail::Overloaded{
+                   [&](const ast::BreakStmt&) { bind_jump(true, range, *out); },
+                   [&](const ast::ContinueStmt&) { bind_jump(false, range, *out); },
+                   [&](const ast::StaticAssert& s) { bind_static_assert(s, range); },
+                   [&](const ast::FunctionDef& f) {
+                       if (const ast::DeclStmt* object = ctx_.declarations->as_object_declaration(f.decl)) {
+                           ctx_.declarations->bind_variables(*object, range, out);
+                           return;
+                       }
+                       if (at_top_level(range, "function definition")) {
+                           ctx_.declarations->bind_function(f.decl, range);
+                       }
+                   },
+                   [&](const ast::RecordDef& r) { ctx_.declarations->bind_record(r, range, out); },
+                   [&](const ast::EnumDef& e) { ctx_.declarations->bind_enum(e, range); },
+                   [&](const ast::AliasDecl& a) { ctx_.declarations->bind_alias(a, range); },
+                   [&](const ast::TemplateDecl& t) {
+                       if (at_top_level(range, "template")) {
+                           ctx_.templates->declare(t, range);
+                       }
+                   },
+                   [&](const ast::NamespaceDef& ns) {
+                       if (!at_top_level(range, "namespace")) {
+                           return;
+                       }
+                       ctx_.symbols.enter_namespace(ns.name, ns.name_range);
+                       for (const auto& inner : ns.body) {
+                           bind(inner, out);
+                       }
+                       ctx_.symbols.leave_namespace();
+                   },
+                   [&](const ast::UsingDecl& u) { bind_using(u, range); },
+                   [&](const ast::ConceptDef& c) { reject(c.name_range, "concept without template"); },
+                   [&](const ast::Unsupported& u) { ctx_.features.explain(u, range); },
+                   [](const auto&) {},  // the rest: see bind()
+               },
+               stmt.node);
+}
+
+bool StatementBinder::at_top_level(SourceRange range, const char* what) const {
+    if (ctx_.symbols.at_global_scope()) {
+        return true;
+    }
+    reject(range, what);
+    return false;
+}
+
+void StatementBinder::reject(SourceRange range, const char* what) const {
+    ctx_.report(DiagnosticFactory::declaration_not_allowed(range, what));
+}
+
+void StatementBinder::bind_nested_block(const ast::Block& block, SourceRange range, std::vector<BStmt>& out) {
+    BBlock inner = bind_block(block, range);
+    BStmt& added = out.emplace_back();
+    added.range = range;
+    added.node.emplace<BBlock>(std::move(inner));
+}
+
+void StatementBinder::bind_jump(bool is_break, SourceRange range, std::vector<BStmt>& out) const {
+    if ((is_break ? ctx_.fn->breakable_depth : ctx_.fn->loop_depth) == 0) {
+        ctx_.report(DiagnosticFactory::misplaced_jump(range, is_break ? "break" : "continue"));
+        return;
+    }
+    out.push_back(is_break ? wrap(range, BBreak{}) : wrap(range, BContinue{}));
+}
+
+void StatementBinder::bind_using(const ast::UsingDecl& u, SourceRange range) {
+    if (u.directive) {
+        std::vector<std::string> path = u.scope;
+        path.push_back(u.name);
+        Scope* ns = ctx_.symbols.find_namespace(path);
+        if (ns == nullptr) {
+            ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
+            return;
+        }
+        ctx_.symbols.current().add_using(ns);
+        return;
+    }
+    Symbol* target = ctx_.symbols.lookup_qualified(u.scope, u.name);
+    if (target == nullptr) {
+        ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
+        return;
+    }
+    if (ctx_.symbols.current().add(u.name, *target) == nullptr) {
+        ctx_.report(DiagnosticFactory::redefinition(range, u.name));
     }
 }
 
@@ -351,7 +378,7 @@ void StatementBinder::bind_expression(const ast::ExprStmt& s, SourceRange range,
         drop_temporaries(mark);
         return;
     }
-    out.push_back(wrap(range, BExprStmt{std::move(*e)}));
+    add_expression(std::move(e), range, out);
     for (auto& cleanup : release_temporaries(mark)) {
         out.push_back(std::move(cleanup));
     }
@@ -419,11 +446,11 @@ void StatementBinder::bind_if(const ast::IfStmt& s, SourceRange range, std::vect
         }
         return;
     }
-    BIf node;
-    node.condition = std::move(*cond);
-    node.then_stmt = std::move(then_stmt);
-    node.else_stmt = std::move(else_stmt);
-    node.condition_cleanup = std::move(cond_cleanup);
+    add_if(BIf{std::move(*cond), std::move(then_stmt), std::move(else_stmt), std::move(cond_cleanup)}, std::move(outer),
+           range, out);
+}
+
+void StatementBinder::add_if(BIf node, BBlock outer, SourceRange range, std::vector<BStmt>& out) {
     if (outer.statements.empty()) {
         out.push_back(wrap(range, std::move(node)));
         return;
@@ -771,49 +798,55 @@ void StatementBinder::bind_range_for_class(const ast::RangeForStmt& s, BExprPtr 
     out.push_back(wrap(range, std::move(outer)));
 }
 
+void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out) {
+    FunctionContext& fn = *ctx_.fn;
+    fn.deduce_return = false;
+    const std::size_t mark = fn.temporaries.size();
+    BExprPtr value;
+    if (s.value) {
+        value = ctx_.expressions->bind_rvalue(*s.value);
+        if (!value) {
+            return;
+        }
+        if (ctx_.types.is_record(value->type)) {
+            ctx_.report(DiagnosticFactory::unsupported_type(s.value->range, "deducing a class return type"));
+            return;
+        }
+    }
+    fn.return_type = value ? value->type : TypeTable::kVoid;
+    ctx_.functions[fn.function].return_type = fn.return_type;
+    if (value && ctx_.types.is_void(value->type)) {
+        // `return say(n);` returns nothing: evaluate the call, then return without a value.
+        add_expression(std::move(value), range, out);
+    }
+    add_return(std::move(value), mark, range, out);
+}
+
+void StatementBinder::add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out) {
+    out.push_back(wrap(range, BExprStmt{std::move(*value)}));
+}
+
+void StatementBinder::add_return(BExprPtr value, std::size_t mark, SourceRange range, std::vector<BStmt>& out) const {
+    BReturn r;
+    if (value) {
+        r.value = std::move(*value);
+    }
+    r.cleanup = release_temporaries(mark);
+    out.push_back(wrap(range, std::move(r)));
+}
+
 void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out) {
+    if (ctx_.fn->deduce_return) {
+        bind_first_return(s, range, out);
+        return;
+    }
     TypeTable& types = ctx_.types;
     FunctionContext& fn = *ctx_.fn;
     const FunctionInfo& info = ctx_.functions[fn.function];
     const TypeRef ret = fn.return_type;
     const std::size_t mark = fn.temporaries.size();
-    auto finish = [&](std::optional<BExpr> value) {
-        BReturn r;
-        r.value = std::move(value);
-        r.cleanup = release_temporaries(mark);
-        out.push_back(wrap(range, std::move(r)));
-    };
+    const auto finish = [&](BExprPtr value) { add_return(std::move(value), mark, range, out); };
 
-    if (fn.deduce_return) {
-        // A lambda without `-> T`, or `auto f()`: the first return statement decides.
-        fn.deduce_return = false;
-        TypeRef deduced = TypeTable::kVoid;
-        if (s.value) {
-            auto probe = ctx_.expressions->bind_rvalue(*s.value);
-            if (!probe) {
-                return;
-            }
-            if (types.is_record(probe->type)) {
-                ctx_.report(DiagnosticFactory::unsupported_type(s.value->range, "deducing a class return type"));
-                return;
-            }
-            deduced = probe->type;
-            fn.return_type = deduced;
-            ctx_.functions[fn.function].return_type = deduced;
-            if (types.is_void(deduced)) {
-                // `return say(n);` returns nothing: evaluate the call, then return without a value.
-                out.push_back(wrap(range, BExprStmt{std::move(*probe)}));
-                finish(std::nullopt);
-                return;
-            }
-            finish(std::move(*probe));
-            return;
-        }
-        fn.return_type = deduced;
-        ctx_.functions[fn.function].return_type = deduced;
-        finish(std::nullopt);
-        return;
-    }
     if (fn.function == 0) {
         // Top-level `return`: ends the program (its value, if any, is ignored).
         if (s.value) {
@@ -821,9 +854,9 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
             if (!value) {
                 return;
             }
-            out.push_back(wrap(range, BExprStmt{std::move(*value)}));
+            add_expression(std::move(value), range, out);
         }
-        finish(std::nullopt);
+        finish(nullptr);
         return;
     }
     if (types.is_void(ret)) {
@@ -837,9 +870,9 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
                     DiagnosticFactory::return_type_mismatch(range, info.display, "void", types.name(value->type)));
                 return;
             }
-            out.push_back(wrap(range, BExprStmt{std::move(*value)}));
+            add_expression(std::move(value), range, out);
         }
-        finish(std::nullopt);
+        finish(nullptr);
         return;
     }
     if (!s.value) {
@@ -858,7 +891,7 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
         }
         auto address = ExpressionBinder::make(types.pointer_to(ref.target, ref.target_const), false, range,
                                               BAddressOf{std::move(value)});
-        finish(std::move(*address));
+        finish(std::move(address));
         return;
     }
     if (types.is_record(ret)) {
@@ -887,7 +920,7 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
             ok = ctx_.initializers->initialize_from(std::move(target), ret, std::move(value), out);
         }
         if (ok) {
-            finish(std::nullopt);
+            finish(nullptr);
         }
         return;
     }
@@ -910,7 +943,7 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
         return;
     }
     value = ctx_.conversions.convert(std::move(value), ret);
-    finish(std::move(*value));
+    finish(std::move(value));
 }
 
 void StatementBinder::bind_switch(const ast::SwitchStmt& s, SourceRange range, std::vector<BStmt>& out) {

@@ -19,7 +19,9 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <optional>
+#include <utility>
 #include <vector>
 
 namespace cppi::sema {
@@ -36,6 +38,9 @@ public:
     ConstexprInterpreter(const ConstEvaluator& evaluator, const TypeTable& types,
                          const std::deque<FunctionInfo>& functions, const BoundProgram& program) noexcept
         : evaluator_(evaluator), types_(types), functions_(functions), program_(program) {}
+
+    /// `hook` runs before a call reads the function: its body may not be bound yet.
+    void before_call(std::function<void(std::uint32_t)> hook) { before_call_ = std::move(hook); }
 
     /// The result of calling constexpr function `function` with scalar
     /// arguments (as cell bits), or nullopt if it is not a constant.
@@ -81,6 +86,8 @@ private:
     const std::deque<FunctionInfo>& functions_;
     /// Bound bodies.
     const BoundProgram& program_;
+    /// See before_call().
+    std::function<void(std::uint32_t)> before_call_;
     /// Steps taken by the current top-level call.
     std::uint32_t steps_ = 0;
     /// Current call nesting.

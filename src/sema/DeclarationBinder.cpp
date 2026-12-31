@@ -11,7 +11,9 @@
 #include "sema/Intrinsics.hpp"
 #include "sema/LvalueCloner.hpp"
 #include "sema/NameSuggester.hpp"
+#include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
+#include "sema/PendingBodies.hpp"
 #include "sema/StatementBinder.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -30,7 +32,7 @@ namespace {
 BStmt wrap(SourceRange range, auto node) {
     BStmt s;
     s.range = range;
-    s.node = std::move(node);
+    s.node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
     return s;
 }
 
@@ -821,9 +823,6 @@ std::optional<std::uint32_t> DeclarationBinder::instantiate_function(
     info.is_consteval = decl.return_type.is_consteval;
     const std::uint32_t id = add_function(std::move(info));
     registered(id);  // before the body: recursive calls find this instance
-    if (decl.body) {
-        define_body(id, &decl);
-    }
     return id;
 }
 
@@ -854,8 +853,8 @@ std::optional<std::uint32_t> DeclarationBinder::instantiate_method(std::uint32_t
     info.is_consteval = decl.return_type.is_consteval;
     const std::uint32_t id = add_function(std::move(info));
     registered(id);  // before the body: recursive calls find this instance
-    if (decl.body) {
-        deduce_next_ = lambda != nullptr && lambda->deduce_return;
+    if (decl.body && lambda != nullptr) {
+        deduce_next_ = lambda->deduce_return;
         define_body(id, &decl);
     }
     return id;
@@ -1020,28 +1019,14 @@ const std::vector<ast::Stmt>* DeclarationBinder::synthesize_comparison(std::uint
     return &synthesized_.back();
 }
 
-void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* decl) {
+bool DeclarationBinder::deduces_return(const ast::FunctionDecl& decl) {
+    return decl.return_type.name == "auto" && decl.declarator.parts.empty();
+}
+
+std::vector<ParamSlot> DeclarationBinder::bind_parameters(std::uint32_t id) {
     const TypeTable& types = ctx_.types;
-    FunctionInfo& info = ctx_.functions[id];
-    info.defined = true;
-    if (decl != nullptr) {
-        info.decl = decl;
-    }
-
-    FunctionContext fc;
-    fc.function = id;
-    fc.return_type = info.return_type;
-    fc.record = info.record;
-    fc.const_this = info.is_const;
-    fc.has_this = !info.is_static;
-    fc.deduce_return =
-        deduce_next_ || (decl != nullptr && decl->return_type.name == "auto" && decl->declarator.parts.empty() &&
-                         info.implicit != FunctionInfo::Implicit::ThreeWayComparison);
-    deduce_next_ = false;
-    FunctionContext* previous = ctx_.fn;
-    ctx_.fn = &fc;
-    ctx_.symbols.push(Scope::Kind::Function, decl != nullptr ? decl->range.end : info.range.end);
-
+    const FunctionInfo& info = ctx_.functions[id];
+    FunctionContext& fc = *ctx_.fn;
     std::vector<ParamSlot> params;
     // `this`, the result slot and the declared parameters. Reserving up front
     // also avoids a GCC 13 -Wstringop-overflow false positive in Release.
@@ -1079,15 +1064,19 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
         ctx_.program.functions[id].locals.push_back(
             LocalDebug{p.name, offset, object, reference, SourceRange{p.range.begin, ctx_.symbols.current().end()}});
     }
+    return params;
+}
 
-    BBlock body;
+void DeclarationBinder::bind_members_part(const FunctionInfo& info, const ast::FunctionDecl* decl,
+                                          std::vector<BStmt>& out) {
+    const TypeTable& types = ctx_.types;
     if (info.implicit == FunctionInfo::Implicit::DefaultConstructor && info.record) {
         const TypeRef type = types.record_type(*info.record);
         if (auto self = ctx_.expressions->this_object(SourceRange{})) {
-            ctx_.initializers->default_initialize(std::move(self), type, false, SourceRange{}, body.statements);
+            ctx_.initializers->default_initialize(std::move(self), type, false, SourceRange{}, out);
         }
         for (auto& cleanup : ctx_.statements->release_temporaries(0)) {
-            body.statements.push_back(std::move(cleanup));
+            out.push_back(std::move(cleanup));
         }
     } else if ((info.implicit == FunctionInfo::Implicit::CopyConstructor ||
                 info.implicit == FunctionInfo::Implicit::MoveConstructor ||
@@ -1099,18 +1088,18 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
         Symbol* other_symbol = ctx_.symbols.current().find("__other");
         auto other = ctx_.expressions->variable(*other_symbol, "__other", info.range);
         if (info.is_constructor) {
-            ctx_.initializers->copy_members(*info.record, std::move(other), move, body.statements);
+            ctx_.initializers->copy_members(*info.record, std::move(other), move, out);
         } else {
-            ctx_.initializers->assign_members(*info.record, std::move(other), move, body.statements);
+            ctx_.initializers->assign_members(*info.record, std::move(other), move, out);
             BReturn r;
             auto self = ctx_.expressions->this_pointer(info.range);
             r.value = std::move(*self);
-            body.statements.push_back(wrap(info.range, std::move(r)));
+            out.push_back(wrap(info.range, std::move(r)));
         }
     } else if (info.is_constructor && info.record) {
-        ctx_.initializers->construct_members(*info.record, decl, body.statements);
+        ctx_.initializers->construct_members(*info.record, decl, out);
         for (auto& cleanup : ctx_.statements->release_temporaries(0)) {
-            body.statements.push_back(std::move(cleanup));
+            out.push_back(std::move(cleanup));
         }
     } else if (info.is_destructor && info.record) {
         // The derived class's destructor has finished: the object is of this
@@ -1119,10 +1108,54 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
         const RecordInfo& r = types.record_at(*info.record);
         if (r.has_header && r.virtual_base_offsets.empty()) {
             if (auto self = ctx_.expressions->this_object(info.range)) {
-                body.statements.push_back(wrap(info.range, BInitHeaders{std::move(self), *info.record, true}));
+                out.push_back(wrap(info.range, BInitHeaders{std::move(self), *info.record, true}));
             }
         }
     }
+}
+
+void DeclarationBinder::check_returns(const FunctionInfo& info, bool failed, std::vector<BStmt>& out) {
+    bool returns = false;
+    for (const auto& s : out) {
+        returns = returns || StatementBinder::always_returns(s);
+    }
+    if (!returns) {
+        if (info.name == "main" && !info.record) {
+            BReturn r;
+            r.value = std::move(*ExpressionBinder::constant(info.return_type, 0, info.range));
+            out.push_back(wrap(info.range, std::move(r)));
+        } else if (!failed) {
+            ctx_.report(DiagnosticFactory::missing_return(info.range, info.display));
+        }
+    }
+}
+
+void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* decl) {
+    const Nesting nesting(ctx_, 2);
+    const TypeTable& types = ctx_.types;
+    FunctionInfo& info = ctx_.functions[id];
+    info.defined = true;
+    if (decl != nullptr) {
+        info.decl = decl;
+    }
+
+    FunctionContext fc;
+    fc.function = id;
+    fc.return_type = info.return_type;
+    fc.record = info.record;
+    fc.const_this = info.is_const;
+    fc.has_this = !info.is_static;
+    fc.trial = ctx_.sink.muted();
+    fc.deduce_return = deduce_next_ || (decl != nullptr && deduces_return(*decl) &&
+                                        info.implicit != FunctionInfo::Implicit::ThreeWayComparison);
+    deduce_next_ = false;
+    FunctionContext* previous = ctx_.fn;
+    ctx_.fn = &fc;
+    ctx_.symbols.push(Scope::Kind::Function, decl != nullptr ? decl->range.end : info.range.end);
+
+    std::vector<ParamSlot> params = bind_parameters(id);
+    BBlock body;
+    bind_members_part(info, decl, body.statements);
     const std::size_t errors_before = ctx_.sink.errors();
     if (info.implicit == FunctionInfo::Implicit::EqualityComparison ||
         info.implicit == FunctionInfo::Implicit::ThreeWayComparison) {
@@ -1140,20 +1173,8 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
         ctx_.initializers->destroy_members(*info.record, body.cleanup);
     }
 
-    if (!types.is_void(ctx_.functions[id].return_type)) {
-        bool returns = false;
-        for (const auto& s : body.statements) {
-            returns = returns || StatementBinder::always_returns(s);
-        }
-        if (!returns) {
-            if (info.name == "main" && !info.record) {
-                BReturn r;
-                r.value = std::move(*ExpressionBinder::constant(info.return_type, 0, info.range));
-                body.statements.push_back(wrap(info.range, std::move(r)));
-            } else if (!body_failed) {
-                ctx_.report(DiagnosticFactory::missing_return(info.range, info.display));
-            }
-        }
+    if (!types.is_void(info.return_type)) {
+        check_returns(info, body_failed, body.statements);
     }
 
     ctx_.symbols.pop();
@@ -1881,7 +1902,7 @@ void DeclarationBinder::declare_copies(std::uint32_t record) {
             types.record_at(record).methods["operator="].push_back(id);
         }
         if (!deleted) {
-            pending_copies_.insert(id);
+            defer_copy(id);
         }
     };
     const auto members = [&](bool assign, bool trivial, const Declared& own, FunctionInfo::Implicit copy,
@@ -1903,7 +1924,7 @@ void DeclarationBinder::declare_copies(std::uint32_t record) {
                 fn.deleted = true;
                 fn.deleted_member = of.uncopied;
             } else if (fn.implicit == copy || fn.implicit == move) {
-                pending_copies_.insert(id);
+                defer_copy(id);
             }
         }
         if (!own.copy && !plain) {
@@ -1921,19 +1942,23 @@ void DeclarationBinder::declare_copies(std::uint32_t record) {
             FunctionInfo::Implicit::MoveAssignment);
 }
 
-void DeclarationBinder::define_if_implicit(std::uint32_t function, SourceRange site) {
-    if (pending_copies_.erase(function) == 0) {
-        return;
+void DeclarationBinder::defer_copy(std::uint32_t function) {
+    ctx_.bodies->defer(function, [this, function](const PendingBodies::Site& site) {
+        const SourceRange previous = ctx_.implicit_site;
+        if (site.range.begin.line != 0) {  // else used from another implicit member: the same site
+            ctx_.implicit_site = site.range;
+        }
+        define_body(function, ctx_.functions[function].decl);
+        ctx_.implicit_site = previous;
+    });
+}
+
+bool DeclarationBinder::plain_init(TypeRef type) const {
+    const TypeTable& types = ctx_.types;
+    while (types.is_array(type)) {
+        type = types.info(type).target;
     }
-    const SourceRange previous = ctx_.implicit_site;
-    if (site.begin.line != 0) {  // else used from another implicit member: the same site
-        ctx_.implicit_site = site;
-    }
-    // Not part of a trial that uses it: it is written once, and its errors are the program's.
-    const int muted = ctx_.sink.suspend_mute();
-    define_body(function, ctx_.functions[function].decl);
-    ctx_.sink.resume_mute(muted);
-    ctx_.implicit_site = previous;
+    return !types.is_record(type) || types.record(type).plain_init;
 }
 
 void DeclarationBinder::layout_record(std::uint32_t record) {
@@ -1991,6 +2016,10 @@ void DeclarationBinder::layout_record(std::uint32_t record) {
     r.size = std::max<std::uint32_t>(1, offset);
     r.byte_align = align;
     r.byte_size = std::max<std::uint32_t>(1, align_to(bytes, align));
+    r.plain_init = !r.user_constructors && !r.has_header &&
+                   std::ranges::all_of(r.bases, [&](const BaseInfo& b) { return plain_init(b.type); }) &&
+                   std::ranges::all_of(
+                       r.fields, [&](const FieldInfo& f) { return f.default_init == nullptr && plain_init(f.type); });
 }
 
 void DeclarationBinder::collect_subobjects(std::uint32_t complete, std::uint32_t record, std::uint32_t offset,

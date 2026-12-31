@@ -9,7 +9,9 @@
 #include "sema/DeclarationBinder.hpp"
 #include "sema/ExpressionBinder.hpp"
 #include "sema/LibraryScope.hpp"
+#include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
+#include "sema/PendingBodies.hpp"
 #include "sema/StatementBinder.hpp"
 #include "sema/TypeResolver.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -198,18 +200,32 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_function(std::uint32_t 
     if (auto it = t.functions.find(args); it != t.functions.end()) {
         return it->second;
     }
+    const Nesting nesting(ctx_);
     const auto& decl = std::get<ast::FunctionDef>(t.inner->node).decl;
+    const auto name = name_instance(t, args, range);
+    if (!name) {
+        return std::nullopt;
+    }
     std::optional<LibraryScope> library;
     if (t.library) {
-        library.emplace(ctx_, range, "std::" + display(t, args));
+        library.emplace(ctx_, range, "std::" + *name);
     }
+    const bool body_now = decl.body && DeclarationBinder::deduces_return(decl);
     const std::size_t errors_before = ctx_.sink.dropped_errors();
     auto result = in_template_scope(t, args, [&] {
-        return ctx_.declarations->instantiate_function(decl, display(t, args), [&](std::uint32_t fid) {
+        const auto function = ctx_.declarations->instantiate_function(decl, *name, [&](std::uint32_t fid) {
             t.functions[args] = fid;
             ctx_.functions[fid].template_id = id;  // an ordinary function beats it on a tie
+            ctx_.functions[fid].instance = true;
         });
+        if (function && body_now) {
+            ctx_.declarations->define_body(*function, &decl);
+        }
+        return function;
     });
+    if (result && decl.body && !body_now) {
+        defer_body(*result, &decl, PendingBody{id, args, std::nullopt, "std::" + *name});
+    }
     forget_if_failed(t.functions, args, errors_before);
     return result;
 }
@@ -225,17 +241,26 @@ std::optional<TypeRef> TemplateEngine::instantiate_class(std::uint32_t id, const
         ctx_.report(DiagnosticFactory::unknown_type(range, display(t, args), std::nullopt));
         return std::nullopt;
     }
+    const Nesting nesting(ctx_, 5);
+    const auto name = name_instance(t, args, range);
+    if (!name) {
+        return std::nullopt;
+    }
     std::optional<LibraryScope> library;
     if (t.library) {
-        library.emplace(ctx_, range, "std::" + display(t, args));
+        library.emplace(ctx_, range, "std::" + *name);
+    }
+    std::uint32_t depth = 0;
+    for (const TypeRef arg : args) {
+        depth = std::max(depth, ctx_.types.info(arg).depth);
     }
     const std::size_t errors_before = ctx_.sink.dropped_errors();
     auto result = in_template_scope(t, args, [&]() -> std::optional<TypeRef> {
         RecordInfo info;
-        info.name = display(t, args);
+        info.name = *name;
         info.is_class = def.is_class;
         info.range = def.name_range;
-        const TypeRef type = ctx_.types.add_record(std::move(info));
+        const TypeRef type = ctx_.types.add_record(std::move(info), depth + 1);
         t.classes[args] = type;
         origins_[type] = {id, args};
         // The injected class name: inside the template, `Box` means this instance.
@@ -243,18 +268,21 @@ std::optional<TypeRef> TemplateEngine::instantiate_class(std::uint32_t id, const
         self.kind = SymbolKind::Type;
         self.type = type;
         ctx_.symbols.current().add(def.name, self);
-        // Member bodies are bound on first use ([temp.inst]): see define_if_pending.
+        // Member bodies are bound on first use ([temp.inst]).
         std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>> deferred;
         auto* const outer = ctx_.declarations->deferred_bodies;
         ctx_.declarations->deferred_bodies = &deferred;
         ctx_.declarations->bind_record(def, def.name_range);
         ctx_.declarations->deferred_bodies = outer;
         for (const auto& [function, member] : deferred) {
-            pending_[function] = PendingMember{id, args, type, member};
+            defer_body(function, member, PendingBody{id, args, type, "std::" + *name});
         }
         return type;
     });
     forget_if_failed(t.classes, args, errors_before);
+    if (result && depth > kDeepType && ctx_.types.cells(*result) > kMaxDeepCells) {
+        give_up(t, range);
+    }
     return result;
 }
 
@@ -272,31 +300,44 @@ std::optional<TypeRef> TemplateEngine::instantiate_library(std::string_view name
     return instantiate_class(symbol->templates.front(), args, range);
 }
 
-void TemplateEngine::define_if_pending(std::uint32_t function, SourceRange site) {
-    // During a trial (muted) the body waits for a real use, which reports its errors.
-    if (ctx_.sink.muted()) {
-        return;
-    }
-    auto it = pending_.find(function);
-    if (it == pending_.end()) {
-        return;
-    }
-    const PendingMember member = std::move(it->second);
-    pending_.erase(it);
-    const TemplateInfo& t = templates_[member.template_id];
-    const auto& def = std::get<ast::RecordDef>(t.inner->node);
-    std::optional<LibraryScope> library;
-    if (t.library) {
-        library.emplace(ctx_, site, "std::" + display(t, member.args));
-    }
-    in_template_scope(t, member.args, [&] {
-        Symbol self;  // the injected class name, as when the class was instantiated
-        self.kind = SymbolKind::Type;
-        self.type = member.type;
-        ctx_.symbols.current().add(def.name, self);
-        ctx_.declarations->define_body(function, member.decl);
-        return true;
+void TemplateEngine::defer_body(std::uint32_t function, const ast::FunctionDecl* decl, PendingBody pending) {
+    ctx_.functions[function].instance = true;
+    ctx_.bodies->defer(function, [this, function, decl, body = std::move(pending)](const PendingBodies::Site& site) {
+        const TemplateInfo& t = templates_[body.template_id];
+        std::optional<LibraryScope> library;
+        if (t.library) {
+            library.emplace(ctx_, site.range, site.library_entry.empty() ? body.library_entry : site.library_entry,
+                            site.user);
+        }
+        in_template_scope(t, body.args, [&] {
+            if (body.type) {
+                Symbol self;  // the injected class name, as when the class was instantiated
+                self.kind = SymbolKind::Type;
+                self.type = *body.type;
+                ctx_.symbols.current().add(std::get<ast::RecordDef>(t.inner->node).name, self);
+            }
+            ctx_.declarations->define_body(function, decl);
+            return true;
+        });
     });
+}
+
+std::optional<std::string> TemplateEngine::name_instance(const TemplateInfo& t, const std::vector<TypeRef>& args,
+                                                         SourceRange range) {
+    const bool deep =
+        std::ranges::any_of(args, [&](TypeRef arg) { return ctx_.types.info(arg).depth > kMaxTypeDepth; });
+    if (!deep && ctx_.nesting <= Nesting::kMax && ++instances_ <= kMaxInstances) {
+        std::string name = display(t, args);
+        if (name.size() <= kMaxName && !ctx_.gave_up()) {
+            return name;
+        }
+    }
+    give_up(t, range);
+    return std::nullopt;
+}
+
+void TemplateEngine::give_up(const TemplateInfo& t, SourceRange range) const {
+    ctx_.give_up(range, ctx_.player_function(), t.library ? "std::" + t.name : t.name);
 }
 
 std::optional<TypeRef> TemplateEngine::instantiate_type(const ast::TypeSpec& spec) {
@@ -748,6 +789,10 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_method(std::uint32_t id
     if (auto it = t.functions.find(args); it != t.functions.end()) {
         return it->second;
     }
+    const Nesting nesting(ctx_);
+    if (!name_instance(t, args, range)) {
+        return std::nullopt;
+    }
     std::optional<LibraryScope> library;
     if (t.library) {
         library.emplace(ctx_, range);
@@ -755,13 +800,25 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_method(std::uint32_t id
     const std::uint32_t record = t.record.value_or(0);
     DeclarationBinder::GenericLambda lambda{&args, t.lambda_const, t.lambda_deduce};
     const std::size_t errors_before = ctx_.sink.dropped_errors();
+    const bool body_now = t.method->body && !t.generic_lambda && DeclarationBinder::deduces_return(*t.method);
     auto result = in_template_scope(t, args, [&] {
-        return ctx_.declarations->instantiate_method(
+        const auto function = ctx_.declarations->instantiate_method(
             record, *t.method,
             t.generic_lambda ? ctx_.types.record_at(record).name
                              : ctx_.types.record_at(record).name + "::" + display(t, args),
-            [&](std::uint32_t fid) { t.functions[args] = fid; }, t.generic_lambda ? &lambda : nullptr);
+            [&](std::uint32_t fid) {
+                t.functions[args] = fid;
+                ctx_.functions[fid].instance = true;
+            },
+            t.generic_lambda ? &lambda : nullptr);
+        if (function && body_now) {
+            ctx_.declarations->define_body(*function, t.method);
+        }
+        return function;
     });
+    if (result && t.method->body && !t.generic_lambda && !body_now) {
+        defer_body(*result, t.method, PendingBody{id, args, std::nullopt, {}});
+    }
     forget_if_failed(t.functions, args, errors_before);
     return result;
 }

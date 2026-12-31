@@ -68,6 +68,7 @@ constexpr MessageEntry kDiagnostics[] = {
     {"designator-order",
      "'.{member}' is out of place: designators name members once, in declaration order, and all elements or none have "
      "one"},
+    {"template-too-deep", "the template '{template}' needs too many versions of itself: check that it stops"},
     {"constraints-not-satisfied", "the arguments do not satisfy the constraints of '{function}'[: {constraint}]"},
     {"stack-overflow", "stack overflow: more than {depth} nested calls"},
     {"out-of-memory", "out of memory"},

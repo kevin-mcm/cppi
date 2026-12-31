@@ -24,8 +24,9 @@ public:
     /// @param out Where diagnostics are appended (must outlive the sink).
     explicit DiagnosticSink(std::vector<Diagnostic>& out) noexcept : out_(&out) {}
 
-    /// Keeps `diagnostic`, or only counts it (errors) while muted.
-    void report(Diagnostic diagnostic) {
+    /// Keeps `diagnostic`, or only counts it (errors) while muted, or if `once` and
+    /// an equal one was kept already.
+    void report(Diagnostic diagnostic, bool once = false) {
         if (diagnostic.severity == Severity::Error) {
             ++errors_;
         }
@@ -35,7 +36,9 @@ public:
             }
             return;
         }
-        out_->push_back(std::move(diagnostic));
+        if (!closed_ && !(once && has(diagnostic))) {
+            out_->push_back(std::move(diagnostic));
+        }
     }
 
     /// While muted, diagnostics are counted, not kept.
@@ -47,6 +50,10 @@ public:
     [[nodiscard]] int suspend_mute() noexcept { return std::exchange(muted_, 0); }
     /// Goes back to the mutes suspend_mute() put aside.
     void resume_mute(int muted) noexcept { muted_ = muted; }
+    /// Keeps nothing more: what follows an error that ended the analysis has nothing to add.
+    void close() noexcept { closed_ = true; }
+    /// True after close().
+    [[nodiscard]] bool closed() const noexcept { return closed_; }
     /// Errors reported while muted, in total.
     [[nodiscard]] std::size_t dropped_errors() const noexcept { return dropped_errors_; }
     /// True while at least one mute() is active.
@@ -68,6 +75,8 @@ private:
     std::vector<Diagnostic>* out_;
     /// Nesting depth of mute().
     int muted_ = 0;
+    /// See close().
+    bool closed_ = false;
     /// See dropped_errors().
     std::size_t dropped_errors_ = 0;
     /// See errors().

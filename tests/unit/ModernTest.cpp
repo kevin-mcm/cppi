@@ -557,6 +557,119 @@ TEST(Modern, DeclaringAMoveDeletesTheImplicitCopies) {
     EXPECT_EQ(printed(std::string(kFarm) + "Farm a; Farm b = std::move(a); std::cout << a.n << b.n;", cpp11), "01");
 }
 
+TEST(Modern, TemplatesThatNeverStopAreAnError) {
+    struct Case {
+        std::string_view code;
+        std::string_view name;
+        std::uint32_t line;
+    };
+    const std::vector<Case> cases{
+        // A function whose instances call one another.
+        {"template <class T> struct B {};\ntemplate <class T> int g(T t) {\n  B<T> next;\n  return g(next);\n}\n"
+         "int x = g(1);",
+         "g", 4},
+        {"template <int N> int f() {\n  return f<N - 1>();\n}\nint x = f<9>();", "f", 2},
+        // Its return type is only known in the body.
+        {"template <int N> auto h() {\n  return h<N - 1>() + 1;\n}\nint x = h<9>();", "h", 2},
+        // The deeper each instance goes on its own, the sooner it stops.
+        {"template <int N> auto k(int a) {\n  for (;;) { if (a) { while (a) { do { { {\n    return 1 + (2 * (3 + k<N + "
+         "1>(a)));"
+         "\n  } } } while (a); } } }\n}\nint x = k<0>(1);",
+         "k", 3},
+        // Members of a class template, and constants.
+        {"template <class T> struct B {\n  int go() {\n    B<B<T>> next;\n    return next.go();\n  }\n};\n"
+         "B<int> b;\nint x = b.go();",
+         "go", 3},
+        {"template <int N> constexpr int c() {\n  constexpr int next = c<N + 1>();\n  return next;\n}\nint a[c<1>()];",
+         "c", 2},
+        // Classes: a member or a base that needs another one.
+        {"template <class T> struct A {\n  A<A<T>> next;\n};\nA<int> a;", "A", 2},
+        {"template <int N> struct D\n  : D<N - 1> {};\nD<3> d;", "D", 2},
+        // The library's templates are not to blame: the player's is.
+        {"#include <vector>\ntemplate <class T> int v(T t) {\n  std::vector<T> next(1, t);\n  return v(next);\n}\nint "
+         "x = v(1);",
+         "v", 4},
+        // Types one inside another, that are expensive to create.
+        {"#include <string>\ntemplate <class T> struct B { T v; std::string s; };\ntemplate <class T> int o(T t) {\n"
+         "  B<T> next;\n  return o(next);\n}\nint x = o(1);",
+         "o", 5},
+        {"template <class T> int q() {\n  return q<T**********>();\n}\nint x = q<int>();", "q", 2},
+        // Two at a time, and types that double: it stops, but after a million instances or more.
+        {"template <int N, int D> int w() {\n  if constexpr (D == 0) { return 0; }\n"
+         "  else { return w<2 * N, D - 1>() + w<2 * N + 1, D - 1>(); }\n}\nint x = w<1, 20>();",
+         "w", 3},
+        {"template <int N> struct M {\n  M<N + 1> a;\n  M<N + 2> b;\n};\nM<0> m;", "M", 2},
+        {"template <class T> struct Two { T a; T b; };\ntemplate <class T> int d(T t) {\n  Two<T> next;\n"
+         "  return d(next);\n}\nint x = d(1);",
+         "d", 3},
+        {"template <class T> struct L {};\ntemplate <class T> struct R {};\ntemplate <class T> int t(T) {\n"
+         "  return t(L<T>()) + t(R<T>());\n}\nint x = t(1);",
+         "t", 4},
+        {"#include <utility>\ntemplate <class T> int p(T t) {\n  return p(std::make_pair(t, t));\n}\nint x = p(1);",
+         "p", 3},
+    };
+    for (const Case& c : cases) {
+        const auto r = run(c.code, cpp17);
+        SCOPED_TRACE(::testing::Message() << "program: " << c.code);
+        CPPI_REQUIRE(r.compiled.diagnostics.size() == 1);
+        const Diagnostic& d = r.compiled.diagnostics.front();
+        SCOPED_TRACE(to_debug_string(d));
+        EXPECT_EQ(d.code, DiagCode::TemplateTooDeep);
+        EXPECT_EQ(d.arg_text("template"), c.name);
+        EXPECT_EQ(d.range.begin.line, c.line);
+    }
+}
+
+TEST(Modern, ManyInstancesOfATemplateMayNeedOneAnother) {
+    EXPECT_EQ(printed(R"(
+        template <int N> int sum() {
+            if constexpr (N == 0) { return 0; } else { return N + sum<N - 1>(); }
+        }
+        template <class T> struct Box { T value; };
+        template <int N, class T> int wrap(T t) {
+            if constexpr (N == 0) { return 1; } else { Box<T> next; return 1 + wrap<N - 1>(next); }
+        }
+        template <int N> auto factorial() {
+            if constexpr (N == 0) { return 1; } else { return N * factorial<N - 1>(); }
+        }
+        template <int N> auto sum_auto() {
+            if constexpr (N == 0) { return 0; } else { return N + sum_auto<N - 1>(); }
+        }
+        template <int N> constexpr int power() {
+            if constexpr (N == 0) { return 1; } else { constexpr int half = power<N - 1>(); return 2 * half; }
+        }
+        int main() {
+            int sizes[power<3>()];
+            std::cout << sum<200>() << ' ' << wrap<100>(1) << ' ' << factorial<10>() << ' ' << sum_auto<100>()
+                      << ' ' << power<10>() << ' ' << sizeof(sizes) / sizeof(int);
+        }
+    )",
+                      cpp17),
+              "20100 101 3628800 5050 1024 8");
+}
+
+TEST(Modern, AMistakeInATemplateIsReportedOnce) {
+    const auto r = run("template <class T> int f(T t) { return nothing; }\nint x = f(1) + f(2.5) + f('a');", cpp17);
+    CPPI_REQUIRE(r.compiled.diagnostics.size() == 1);
+    EXPECT_EQ(r.compiled.diagnostics.front().code, DiagCode::UnknownIdentifier);
+}
+
+TEST(Modern, ATrialOfATemplateIsNotAUse) {
+    // A concept only asks whether the call is valid: the body is not part of it ([temp.inst]).
+    EXPECT_EQ(printed(R"(
+        #include <vector>
+        template <class T> int count(T value) { std::vector<T> all; all.push_back(value); return all.size(); }
+        template <class T> auto twice(T value) { std::vector<T> all; all.push_back(value); return all[0] + all[0]; }
+        template <class T> int broken(T value) { return value.nothing; }
+        template <class T> struct Box { T value; int get() { return value.nothing; } };
+        template <class T> concept Counts = requires(T a) { count(a); twice(a); };
+        template <class T> concept Breaks = requires(T a, Box<T> b) { broken(a); b.get(); };
+        int main() { std::cout << Counts<int> << Breaks<int> << count(5) << twice(5); }
+    )",
+                      cpp20),
+              "11110");
+}
+
 TEST(Modern, AnAssignmentFromAnotherTypeKeepsTheImplicitOne) {
     // Only operator= taking the class itself replaces the implicit copy ([class.copy.assign]).
     EXPECT_EQ(printed(R"(

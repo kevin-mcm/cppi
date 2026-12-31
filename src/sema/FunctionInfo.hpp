@@ -90,6 +90,8 @@ struct FunctionInfo {
     // Templates: the instantiation this function came from
     /// The template it was instantiated from, if any.
     std::optional<std::uint32_t> template_id;
+    /// It, or the class it is a member of, was made from a template.
+    bool instance = false;
 };
 
 }  // namespace cppi::sema

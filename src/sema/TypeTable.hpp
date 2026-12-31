@@ -79,8 +79,8 @@ public:
     [[nodiscard]] std::int64_t template_value_of(TypeRef value) const;
     /// A new enum type.
     [[nodiscard]] TypeRef add_enum(EnumInfo info);
-    /// A new record type.
-    [[nodiscard]] TypeRef add_record(RecordInfo info);
+    /// A new record type. `depth`: see TypeInfo; 0 unless it is made from a template.
+    [[nodiscard]] TypeRef add_record(RecordInfo info, std::uint32_t depth = 0);
 
     /// The type for a host TypeId (builtins and registered enums).
     [[nodiscard]] std::optional<TypeRef> from_host(TypeId id) const;

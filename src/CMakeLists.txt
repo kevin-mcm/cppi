@@ -48,6 +48,7 @@ target_sources(
           sema/MemberLookup.cpp
           sema/NameSuggester.cpp
           sema/OverloadResolver.cpp
+          sema/PendingBodies.cpp
           sema/StatementBinder.cpp
           sema/SymbolTable.cpp
           sema/TemplateEngine.cpp
