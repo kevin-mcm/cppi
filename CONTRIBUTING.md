@@ -34,5 +34,6 @@ ctest --preset conan-debug --output-on-failure
 ## Commits and PRs
 
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat(vm): ...`, `fix(parser): ...`, `perf: ...`, `docs: ...`, `test: ...`, `ci: ...`.
+- `master` only changes through pull requests, which the owner reviews and merges. Nothing is pushed to it directly.
 - One PR, one purpose. CI must be green.
 - Relevant design decisions go in a new ADR in `docs/adr/`.
