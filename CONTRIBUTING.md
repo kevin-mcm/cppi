@@ -28,7 +28,7 @@ ctest --preset conan-debug --output-on-failure
 
 - **Unit** (`tests/unit/`): each stage separately. They check diagnostic codes and arguments, never text. Language tests (`LanguageTest.cpp`, `ModernTest.cpp`, `DebuggerTest.cpp`) use the helpers in `tests/support/ProgramRunner.hpp` (`output`, `compile_error`, `runtime_error`...). Tests use GoogleTest; helpers that return a value use `CPPI_REQUIRE` (`tests/support/Require.hpp`) instead of `ASSERT_*`, which only works in functions that return void. Suites named `*Threads` start threads and get the ctest label `threads`. Run a subset with `ctest --preset conan-debug -R Parser` or `build/Debug/tests/cppi_tests --gtest_filter='Parser.*'`.
 - **Golden** (`tests/golden/`): the full output of `cppi-run` for an example program. To create a case, add `NAME.args` and generate the expectations with `CPPI_UPDATE_GOLDEN=1` (see `docs/ci-cd.md`). Review the diff before committing.
-- **Benchmarks** (`bench/`): if you touch the VM or the parser, compare before and after.
+- **Benchmarks** (`bench/`): if you touch the VM or the parser, compare before and after with `bench/compare.py`.
 - **Fuzzing** (`fuzz/`): if you find a crash, add the minimal input to `fuzz/corpus/` and a unit test.
 
 ## Commits and PRs

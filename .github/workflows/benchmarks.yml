@@ -38,53 +38,58 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    env:
+      BENCH: build/Release/bench/cppi_bench
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      # Both versions run on this runner. Times from another one say nothing:
+      # with the same code, one runner can take twice as long as the next.
+      - name: Check out master before the change
+        run: git worktree add --detach ../before "$(git merge-base HEAD^1 origin/master)"
       - uses: ./.github/actions/setup-conan
         with:
           cache-key: bench-Release
-      - name: Build
+      - name: Build both versions
         run: |
-          conan install . --build=missing -pr:h conan/profiles/ci -pr:b default -s build_type=Release \
-            -o "&:with_benchmarks=True" -o "&:with_tools=False" -c tools.build:skip_test=True
-          cmake --preset conan-release
-          cmake --build --preset conan-release --parallel --target cppi_bench
-      - name: Run
+          for version in ../before .; do
+            cd "$GITHUB_WORKSPACE/$version"
+            conan install . --build=missing -pr:h conan/profiles/ci -pr:b default -s build_type=Release \
+              -o "&:with_benchmarks=True" -o "&:with_tools=False" -c tools.build:skip_test=True
+            cmake --preset conan-release
+            cmake --build --preset conan-release --parallel --target cppi_bench
+          done
+      # The history shows how the times change over the months. It decides
+      # nothing, because each version was measured on a different runner.
+      - name: Measure for the history
+        if: github.event_name == 'push'
         run: >
-          build/Release/bench/cppi_bench
+          "$BENCH"
           --benchmark_format=json --benchmark_out=bench.json
           --benchmark_repetitions=5 --benchmark_report_aggregates_only=true
           --benchmark_min_time=0.2s
-      # Compare times only: the stddev and cv aggregates measure the runner's
-      # noise, which can double from one run to the next without any change.
+      # Times only: the stddev and cv aggregates measure the runner's noise.
       - name: Keep mean and median
+        if: github.event_name == 'push'
         run: |
           jq '.benchmarks |= map(select(.aggregate_name == "mean" or .aggregate_name == "median"))' \
             bench.json > bench-times.json
           jq -r '.benchmarks[].name' bench-times.json
-      # The history lives in the gh-pages branch. The first run on master creates
-      # it; until then pull requests have no baseline to compare against.
-      - name: Check benchmark history
-        id: history
-        env:
-          IS_MASTER: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/master' }}
+      # The history lives in the gh-pages branch, which the first run creates.
+      - name: Create the history
+        if: github.event_name == 'push'
         run: |
-          if git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          elif [ "$IS_MASTER" = "true" ]; then
+          if ! git ls-remote --exit-code --heads origin gh-pages >/dev/null; then
             git config user.name github-actions[bot]
             git config user.email 41898282+github-actions[bot]@users.noreply.github.com
             git switch --orphan gh-pages
             git commit --allow-empty -m "Start benchmark history"
             git push origin gh-pages
             git switch -
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::No benchmark history yet (gh-pages is created by the first run on master): skipping the comparison."
           fi
-      - name: Compare with history
-        if: steps.history.outputs.available == 'true'
+      - name: Store in the history
+        if: github.event_name == 'push'
         uses: benchmark-action/github-action-benchmark@v1
         with:
           name: cppi
@@ -92,9 +97,19 @@ jobs:
           output-file-path: bench-times.json
           github-token: ${{ secrets.GITHUB_TOKEN }}
           benchmark-data-dir-path: dev/bench
-          # Only master updates the stored baseline; PRs are compared against it.
-          auto-push: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' }}
-          alert-threshold: "150%"
-          comment-on-alert: true
-          fail-on-alert: true
-          summary-always: true
+          auto-push: true
+      - name: Test the comparison
+        run: python -m unittest discover bench
+      - name: Compare with master before the change
+        id: compare
+        run: |
+          python bench/compare.py "../before/$BENCH" "$BENCH" > comparison.md || status=$?
+          tee -a "$GITHUB_STEP_SUMMARY" < comparison.md
+          exit "${status:-0}"
+      # The table is empty when the comparison itself could not finish.
+      - name: Comment on the pull request
+        if: failure() && steps.compare.outcome == 'failure' && github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: if [ -s comparison.md ]; then gh pr comment "$PR" --body-file comparison.md; fi
