@@ -5,7 +5,7 @@
 | Workflow | When | What it does |
 |---|---|---|
 | `ci.yml` | push to `master`, every PR | Formatting; build and tests on every platform (table below); ASan + UBSan; clang-tidy; coverage (minimum 85%); 60 s of fuzzing. |
-| `benchmarks.yml` | push to `master`, every PR | Runs the benchmarks and compares them with the history. Fails the PR and comments on it if anything regresses by more than 50%. On `master`, stores the result in the `gh-pages` branch. |
+| `benchmarks.yml` | push to `master`, every PR | Runs the benchmarks of `master` before the change and after it, in turns on the same runner. Fails, and comments on the PR, if anything gets more than 50% slower. On `master`, also stores the times in the `gh-pages` branch. |
 | `nightly.yml` | every night | 30 minutes of fuzzing with a persistent corpus. |
 | `package.yml` | called by `release.yml`, or by hand | Builds the Conan bundles for every target and the `cppi-run` binaries, and keeps them as workflow artifacts (see [Packages](#packages)). |
 | `release.yml` | on pushing a `vX.Y.Z` tag | Checks the version, runs `package.yml`, creates a GitHub Release with its files, and uploads the Conan package to the remote if one is configured. |
@@ -123,9 +123,15 @@ The game consumes the package by adding that remote:
 conan remote add cppi-remote <URL>
 ```
 
-## Performance history
+## Performance
 
-`benchmarks.yml` uses [github-action-benchmark](https://github.com/benchmark-action/github-action-benchmark). Enable GitHub Pages from the `gh-pages` branch to see the charts at `https://<user>.github.io/<repo>/dev/bench/`. The first run on `master` creates the `gh-pages` branch; until it exists, pull requests skip the comparison.
+The same code can take twice as long on one runner as on another, so `benchmarks.yml` builds both versions and `bench/compare.py` runs them in turns on the same one. To compare two builds by hand, give it the `cppi_bench` of each:
+
+```bash
+python3 bench/compare.py before/build/Release/bench/cppi_bench build/Release/bench/cppi_bench
+```
+
+On `master`, [github-action-benchmark](https://github.com/benchmark-action/github-action-benchmark) also stores the times. Enable GitHub Pages from the `gh-pages` branch, which the first run creates, to see the charts at `https://<user>.github.io/<repo>/dev/bench/`. They are only a look at the long run: each point comes from whatever runner measured it.
 
 ## Reproducing CI locally
 

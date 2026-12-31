@@ -194,7 +194,7 @@ Measured with `bench/` (GCC 13, `-O3`, one x86-64 core):
 
 Compilation is dominated by tree-sitter-cpp (~2.2 MB/s on its own for this kind of code, because `move(East);` is ambiguous in C++ between a call and a declaration). Binding the standard library prelude adds a fixed ~2–3 ms per compilation in a Debug build (much less with optimizations); the prelude is parsed only once per thread. `ProgramCache` avoids compiling again when the code has not changed.
 
-CI compares each PR against the `master` history and fails if a benchmark regresses by more than 50%.
+CI runs each PR and the `master` it starts from on the same machine, and fails if a benchmark gets more than 50% slower.
 
 `BM_Level_*` run three cppi-farm level solutions and report, besides the time, the instructions in the program, the operations charged with the default `CostModel`, and the instructions executed (library included). Before and after the code generation work above:
 
