@@ -120,7 +120,10 @@ public:
     /// The player's function whose body is being bound (0: none, the script); inside
     /// the library, the one that uses it.
     [[nodiscard]] std::uint32_t player_function() const {
-        return library_depth > 0 ? library_user : (fn != nullptr ? fn->function : 0);
+        if (library_depth > 0) {
+            return library_user;
+        }
+        return fn != nullptr ? fn->function : 0;
     }
 
     /// Cells in the current function's frame.

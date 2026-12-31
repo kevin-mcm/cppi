@@ -817,7 +817,7 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
     ctx_.functions[fn.function].return_type = fn.return_type;
     if (value && ctx_.types.is_void(value->type)) {
         // `return say(n);` returns nothing: evaluate the call, then return without a value.
-        add_expression(std::move(value), range, out);
+        add_expression(std::exchange(value, nullptr), range, out);
     }
     add_return(std::move(value), mark, range, out);
 }
