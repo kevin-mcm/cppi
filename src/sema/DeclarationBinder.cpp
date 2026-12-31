@@ -2189,19 +2189,60 @@ const ast::DeclStmt* DeclarationBinder::as_object_declaration(const ast::Functio
         return nullptr;
     }
     // C++ reads it as a function whenever it can be one: it is an object only
-    // if some "parameter" cannot be a type (a literal, a variable, an enumerator...).
-    for (const ast::Param& p : decl.params) {
-        if (p.type.scope.empty() && (p.type.name == "true" || p.type.name == "false" || p.type.name == "nullptr")) {
-            return decl.object_reading.get();
-        }
-        const Symbol* s = p.type.scope.empty() ? ctx_.symbols.lookup(p.type.name)
-                                               : ctx_.symbols.lookup_qualified(p.type.scope, p.type.name);
-        if (s != nullptr &&
-            (s->kind == SymbolKind::Variable || s->kind == SymbolKind::Constant || s->kind == SymbolKind::Functions)) {
-            return decl.object_reading.get();
-        }
-    }
-    return nullptr;
+    // if some "parameter" cannot be a type (a literal, a variable, a call...).
+    const auto& args = decl.object_reading->vars.front().args;
+    const bool function = std::all_of(args.begin(), args.end(), [&](const ast::Expr& a) { return names_type(a); });
+    return function ? nullptr : decl.object_reading.get();
+}
+
+bool DeclarationBinder::names_type(const ast::Expr& e) const {
+    const auto lookup = [&](const std::vector<std::string>& scope, const std::string& name) {
+        return scope.empty() ? ctx_.symbols.lookup(name) : ctx_.symbols.lookup_qualified(scope, name);
+    };
+    // `T(a)` with a type T: a parameter `a` in parentheses, or a function that takes some `a`.
+    const auto takes_types = [&](const std::vector<ast::Expr>& args) {
+        return (args.size() == 1 && names_parameter(args.front())) ||
+               std::all_of(args.begin(), args.end(), [&](const ast::Expr& a) { return names_type(a); });
+    };
+    return std::visit(
+        detail::Overloaded{
+            [](const ast::BoolLiteral&) { return false; },
+            [](const ast::NullptrLiteral&) { return false; },
+            [&](const ast::Identifier& id) {
+                const Symbol* s = lookup(id.scope, id.name);
+                return s == nullptr || (s->kind != SymbolKind::Variable && s->kind != SymbolKind::Constant &&
+                                        s->kind != SymbolKind::Functions);
+            },
+            [&](const ast::CallExpr& call) {
+                if (call.callee_expr) {
+                    return names_type(*call.callee_expr);
+                }
+                const Symbol* s = lookup(call.scope, call.callee);
+                const bool type =
+                    s != nullptr && (s->kind == SymbolKind::Type ||
+                                     (s->kind == SymbolKind::Template && !ctx_.templates->function_templates_only(*s)));
+                return type && takes_types(call.args);
+            },
+            [&](const ast::CastExpr& cast) { return names_parameter(*cast.operand) || names_type(*cast.operand); },
+            [&](const ast::SubscriptExpr& sub) { return names_type(*sub.base); },  // `T[3]`
+            [&](const ast::BinaryExpr& bin) { return names_type(*bin.lhs); },      // `T* p`, `T& r`
+            [](const auto&) { return false; },
+        },
+        e.node);
+}
+
+bool DeclarationBinder::names_parameter(const ast::Expr& e) const {
+    return std::visit(detail::Overloaded{
+                          [](const ast::Identifier& id) { return id.scope.empty(); },
+                          [&](const ast::SubscriptExpr& sub) { return names_parameter(*sub.base); },
+                          [&](const ast::CallExpr& call) {
+                              return !call.callee_expr && call.scope.empty() && call.template_args.empty() &&
+                                     std::all_of(call.args.begin(), call.args.end(),
+                                                 [&](const ast::Expr& a) { return names_type(a); });
+                          },
+                          [](const auto&) { return false; },
+                      },
+                      e.node);
 }
 
 std::uint32_t DeclarationBinder::implicit_default_constructor(std::uint32_t record, SourceRange site) {

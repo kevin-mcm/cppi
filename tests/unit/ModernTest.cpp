@@ -734,6 +734,85 @@ TEST(Modern, PrototypesThatOnlyNameTypesStayFunctions) {
     )") == Calls{"take_int(7)"}));
 }
 
+TEST(Modern, AVariableCreatedWithACallIsNotAFunction) {
+    // `int b(twice(a));` could declare a function taking a function, but only if
+    // `twice` and `a` were types ([dcl.ambig.res]).
+    constexpr std::string_view kNames = R"(
+        #include <algorithm>
+        #include <string>
+        #include <utility>
+        int twice(int n) { return n * 2; }
+        int zero() { return 0; }
+        template <class T> T same(T v) { return v; }
+        namespace farm { int half(int n) { return n / 2; } }
+        struct Barn {
+            int hay;
+            Barn(int n) : hay(n) {}
+            Barn(int n, int m) : hay(n * 10 + m) {}
+        };
+    )";
+    EXPECT_EQ(printed(std::string(kNames) + R"(
+        int main() {
+            int a = 3;
+            int list[3] = {1, 2, 4};
+            const auto triple = [](int n) { return n * 3; };
+            int b(twice(a));
+            int c(zero());
+            int d(twice(twice(a)));
+            int e(same<int>(a));
+            int f(farm::half(b));
+            int g(triple(a));
+            int h(twice(list[a - 1]));
+            int i(a * twice(b)), j(twice(a));
+            int k(twice(int(a)));
+            int l(std::max(a, b));
+            std::cout << b << ' ' << c << ' ' << d << ' ' << e << ' ' << f << ' ' << g << ' ' << h << ' ' << i << ' '
+                      << j << ' ' << k << ' ' << l;
+        }
+    )",
+                      cpp14),
+              "6 0 12 3 3 9 8 36 6 6 6");
+    EXPECT_EQ(printed(std::string(kNames) + R"(
+        int main() {
+            int a = 3;
+            Barn one(twice(a));
+            Barn two(twice(a), a);
+            Barn copy(Barn(a, a));
+            Barn nested(Barn(twice(a)));
+            std::string from("hay");
+            std::string to(std::move(from));
+            std::cout << one.hay << ' ' << two.hay << ' ' << copy.hay << ' ' << nested.hay << ' ' << to;
+        }
+    )",
+                      cpp14),
+              "6 63 33 6 hay");
+    // At the top level too, where functions can be declared.
+    EXPECT_TRUE((output(R"(
+        int twice(int n) { return n * 2; }
+        int a = 3;
+        int b(twice(a));
+        take_int(b);
+    )") == Calls{"take_int(6)"}));
+    // A name that means nothing is a function to look for, not a type.
+    EXPECT_EQ(compile_error("int main() { int a = 1; int b(twize(a)); return b; }"), DiagCode::UnknownFunction);
+}
+
+TEST(Modern, AFunctionThatTakesOrReturnsNamedTypesStaysAFunction) {
+    // With types it is a function, as in C++, even if it looks like a call.
+    constexpr std::string_view kTypes = "struct Hay {}; struct Barn { Barn() {} Barn(Hay) {} };\n";
+    for (const std::string_view line : {"Barn b(Hay());", "Barn b(Hay(a));", "Barn b(Hay(a), Hay(c));",
+                                        "int b(int(a));", "Barn b(Hay(a[2]));", "Barn b(Hay(f(Hay)));"}) {
+        SCOPED_TRACE(line);
+        EXPECT_EQ(compile_error(std::string(kTypes) + "int main() { int a = 1; int c = 2; " + std::string(line) + " }"),
+                  DiagCode::DeclarationNotAllowed);
+    }
+    EXPECT_TRUE((output(std::string(kTypes) + R"(
+        int count(Hay a, Hay);
+        int count(Hay, Hay) { return 2; }
+        take_int(count(Hay(), Hay()));
+    )") == Calls{"take_int(2)"}));
+}
+
 TEST(Modern, VectorsOfAggregatesWithLibraryMembers) {
     // `new R[n]` (vector::reserve) runs the implicit default constructor, so
     // the std::string member exists before the elements are assigned.

@@ -186,6 +186,10 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
+    /// Whether an argument of `T x(args);` can be the type of a parameter instead.
+    [[nodiscard]] bool names_type(const ast::Expr& e) const;
+    /// Whether `e` in `T(e)` can be the name of a parameter of type T: `a`, `a[3]`, `f(int)`.
+    [[nodiscard]] bool names_parameter(const ast::Expr& e) const;
     /// Decides whether copies are plain cell copies and, if not, declares the
     /// implicit copy and move members ([class.copy.ctor], [class.copy.assign]);
     /// a copy that cannot exist is declared deleted. Their bodies are bound on

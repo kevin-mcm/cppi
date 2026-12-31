@@ -115,6 +115,17 @@ private:
     [[nodiscard]] std::shared_ptr<ast::DeclStmt> convert_object_reading(TSNode node, TSNode declarator) const;
     /// A parameter declaration read as an expression (`kWidth * kHeight`).
     [[nodiscard]] std::optional<ast::Expr> param_as_expr(TSNode param) const;
+    /// Every parameter written as an expression, or nullopt if some is only a declaration.
+    [[nodiscard]] std::optional<std::vector<ast::Expr>> params_as_args(TSNode params) const;
+    /// A type that is also a name: `North`, `farm::kWidth`, `true`.
+    [[nodiscard]] std::optional<ast::Expr> type_as_name(TSNode type) const;
+    /// A type and what follows it that is also a call: `twice(a)`, `std::max<int>(a, b)`, `int(a)`.
+    [[nodiscard]] std::optional<ast::Expr> type_as_call(TSNode type, SourceRange range,
+                                                        std::vector<ast::Expr> args) const;
+    /// A type followed by calls and subscripts: `twice(a)`, `grid[2][3]`, `row(1)[2]`.
+    [[nodiscard]] std::optional<ast::Expr> abstract_as_expr(TSNode type, TSNode declarator) const;
+    /// `name(args)` read as an object with direct initialization.
+    [[nodiscard]] std::optional<ast::VarDeclarator> convert_object_declarator(TSNode declarator) const;
     /// A declarator read as an expression.
     [[nodiscard]] std::optional<ast::Expr> declarator_as_expr(TSNode declarator) const;
 

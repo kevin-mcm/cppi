@@ -10,6 +10,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
   - classes get the implicit move constructor and move assignment, so `Barn b = std::move(a);` moves each member;
   - `= default` works for moves, and a class with a move of its own has no implicit copies;
   - an `operator=` for another type (`operator=(int)`) no longer hides the implicit copy assignment: it gave E0203.
+- `int b(twice(a));` is a variable, not a function, when `twice` or `a` is not a type: with a function, a template, a lambda or `std::move`, with subscripts (`twice(list[0])`), and with several variables in one line (`Barn a(n), b(twice(n));`). It gave E0231, or E0303 for several. `Barn b(Hay());` stays a function, as in C++.
 
 ## [1.0.0] - 2026-11-22
 
