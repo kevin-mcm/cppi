@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.23)
 
 project(
   cppi
-  VERSION 1.0.0
+  VERSION 1.0.1
   DESCRIPTION "Embeddable interpreter for a progressively unlockable subset of C++"
   HOMEPAGE_URL "https://github.com/kevin-mcm/cppi"
   LANGUAGES CXX)

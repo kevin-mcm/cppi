@@ -4,6 +4,8 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-31
+
 ### Fixed
 - A class may hold something that cannot be copied, as in C++: `struct Barn { std::unique_ptr<int> hay; };`, a class derived from a noncopyable one, a lambda that captures a `unique_ptr`. It gave E0237 at line 0 even if nothing copied it. Now:
   - only copying it is an error (E0237), at the line that copies, and the new argument `member` says which member cannot be copied;
