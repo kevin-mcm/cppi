@@ -1953,14 +1953,6 @@ void DeclarationBinder::defer_copy(std::uint32_t function) {
     });
 }
 
-bool DeclarationBinder::plain_init(TypeRef type) const {
-    const TypeTable& types = ctx_.types;
-    while (types.is_array(type)) {
-        type = types.info(type).target;
-    }
-    return !types.is_record(type) || types.record(type).plain_init;
-}
-
 void DeclarationBinder::layout_record(std::uint32_t record) {
     TypeTable& types = ctx_.types;
     RecordInfo& r = types.record_at(record);
@@ -2017,9 +2009,10 @@ void DeclarationBinder::layout_record(std::uint32_t record) {
     r.byte_align = align;
     r.byte_size = std::max<std::uint32_t>(1, align_to(bytes, align));
     r.plain_init = !r.user_constructors && !r.has_header &&
-                   std::ranges::all_of(r.bases, [&](const BaseInfo& b) { return plain_init(b.type); }) &&
-                   std::ranges::all_of(
-                       r.fields, [&](const FieldInfo& f) { return f.default_init == nullptr && plain_init(f.type); });
+                   std::ranges::all_of(r.bases, [&](const BaseInfo& b) { return types.plain_init(b.type); }) &&
+                   std::ranges::all_of(r.fields, [&](const FieldInfo& f) {
+                       return f.default_init == nullptr && types.plain_init(f.type);
+                   });
 }
 
 void DeclarationBinder::collect_subobjects(std::uint32_t complete, std::uint32_t record, std::uint32_t offset,

@@ -189,8 +189,6 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
-    /// RecordInfo::plain_init of `type` or, for an array, of its elements.
-    [[nodiscard]] bool plain_init(TypeRef type) const;
     /// Whether an argument of `T x(args);` can be the type of a parameter instead.
     [[nodiscard]] bool names_type(const ast::Expr& e) const;
     /// Whether `e` in `T(e)` can be the name of a parameter of type T: `a`, `a[3]`, `f(int)`.

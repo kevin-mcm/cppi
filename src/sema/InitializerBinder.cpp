@@ -406,14 +406,15 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
             return false;
         }
         const TypeRef elem = info.target;
-        const bool record_elements = types.is_record(elem) && types.record(elem).user_constructors;
-        if (items.size() < info.count && !record_elements) {
+        const bool plain = types.plain_init(elem);
+        if (items.size() < info.count && plain) {
             out.push_back(stmt(range, BZero{LvalueCloner::clone(*target), types.cells(type)}));
         }
         for (std::uint32_t i = 0; i < info.count; ++i) {
             auto slot = element(*target, i);
             if (i >= items.size()) {
-                if (record_elements && !construct(std::move(slot), elem, {}, range, out)) {
+                // [dcl.init.aggr]: the elements left are initialized as if by `= {}`.
+                if (!plain && !initialize_list(std::move(slot), elem, ast::InitList{}, range, out)) {
                     return false;
                 }
                 continue;
@@ -660,9 +661,7 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
     TypeTable& types = ctx_.types;
     if (types.is_array(type)) {
         const TypeInfo info = types.info(type);
-        if (types.is_record(info.target) &&
-            (types.record(info.target).user_constructors || types.record(info.target).has_header ||
-             !types.record(info.target).trivial_copy || types.record(info.target).destructor)) {
+        if (!types.plain_init(info.target)) {
             for (std::uint32_t i = 0; i < info.count; ++i) {
                 if (!default_initialize(element(*target, i), info.target, fresh_local, range, out)) {
                     return false;

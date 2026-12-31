@@ -157,6 +157,9 @@ public:
     [[nodiscard]] bool is_arithmetic(TypeRef t) const;
     /// Values that fit in one cell: arithmetic, enums, pointers, nullptr.
     [[nodiscard]] bool is_scalar(TypeRef t) const;
+    /// Creating a `t` without an initializer does nothing: RecordInfo::plain_init of the class, or of
+    /// the elements of an array; true for the rest.
+    [[nodiscard]] bool plain_init(TypeRef t) const;
 
 private:
     /// The TypeRef of `info`, adding it the first time.

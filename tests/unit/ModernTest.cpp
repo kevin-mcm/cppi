@@ -654,6 +654,32 @@ TEST(Modern, AMistakeInATemplateIsReportedOnce) {
     EXPECT_EQ(r.compiled.diagnostics.front().code, DiagCode::UnknownIdentifier);
 }
 
+TEST(Modern, EveryObjectOfAnArrayIsInitialized) {
+    EXPECT_EQ(printed(R"(
+        struct Cow { int milk = 7; };
+        struct Pen { Cow cow; int size; };
+        struct Hen { int eggs; Hen() : eggs(3) {} };
+        struct Barn { Cow cows[2]; };
+        int main() {
+            Cow a[3];
+            Pen b[2];
+            Cow c[2][2];
+            Hen d[2][2];
+            Barn e;
+            Cow f[3] = {{1}};
+            Pen g[2] = {};
+            Cow h[2][2] = {{{1}}};
+            Cow* i = new Cow[2];
+            std::cout << a[2].milk << b[1].cow.milk << c[1][1].milk << d[1][1].eggs << e.cows[1].milk << ' '
+                      << f[0].milk << f[2].milk << g[1].cow.milk << g[1].size << h[0][1].milk << h[1][1].milk << ' '
+                      << i[1].milk;
+            delete[] i;
+        }
+    )",
+                      cpp17),
+              "77737 177077 7");
+}
+
 TEST(Modern, ATrialOfATemplateIsNotAUse) {
     // A concept only asks whether the call is valid: the body is not part of it ([temp.inst]).
     EXPECT_EQ(printed(R"(

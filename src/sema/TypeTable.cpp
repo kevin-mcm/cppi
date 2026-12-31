@@ -180,6 +180,13 @@ std::uint32_t TypeTable::cells(TypeRef type) const {
     }
 }
 
+bool TypeTable::plain_init(TypeRef t) const {
+    while (is_array(t)) {
+        t = types_[t].target;
+    }
+    return !is_record(t) || records_[types_[t].decl].plain_init;
+}
+
 std::uint32_t TypeTable::byte_size(TypeRef type) const {
     const TypeInfo& t = types_[type];
     switch (t.kind) {

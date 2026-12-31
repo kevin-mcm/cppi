@@ -16,6 +16,7 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
   - a concept that asks whether `f(a)` is valid no longer fails because of a mistake in the body of `f`;
   - long chains of instances (`sum<1000>()`) need no machine stack.
 - The same mistake in several instances of a template is reported once.
+- Every object of an array is initialized: `struct Cow { int milk = 7; };` gives 7 in `Cow a[3];` and in the elements that `Cow a[3] = {{1}};` leaves out, and constructors run in an array of arrays (`Hen h[2][2];`). Reading them gave E0502 or 0.
 
 ## [1.0.0] - 2026-11-22
 
