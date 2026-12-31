@@ -7,7 +7,7 @@
 BEFORE and AFTER are the cppi_bench program of each version. They run in turns
 and the fastest time of each benchmark is what counts, because anything else
 that the machine does can only make it slower. Prints a Markdown table with the
-times, and fails if a benchmark takes more than 50% longer than before.
+times, and fails if a benchmark is more than LIMIT % slower than before.
 """
 
 import json
@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 ROUNDS = 5
-LIMIT = 1.5
+LIMIT = 50
 NANOSECONDS = {"ns": 1, "us": 1e3, "ms": 1e6, "s": 1e9}
 
 
@@ -56,12 +56,12 @@ def main(before, after):
     common = [name for name in after if name in before]
     if not common:
         sys.exit("The two versions have no benchmark in common.")
-    slower = [name for name in common if after[name] > LIMIT * before[name]]
+    slower = [name for name in common if after[name] > before[name] * (1 + LIMIT / 100)]
 
     if slower:
-        print(f"Benchmarks that are more than 50% slower: {', '.join(f'`{name}`' for name in slower)}.")
+        print(f"Benchmarks that are more than {LIMIT}% slower: {', '.join(f'`{name}`' for name in slower)}.")
     else:
-        print("No benchmark is more than 50% slower than before the change.")
+        print(f"No benchmark is more than {LIMIT}% slower than before the change.")
     print("\n| Benchmark | Before | After | Change |\n|---|---:|---:|---:|")
     for name in [*after, *(name for name in before if name not in after)]:
         change = "–"
@@ -70,7 +70,7 @@ def main(before, after):
         if name in slower:
             change = f"**{change}**"
         print(f"| `{name}` | {text(before.get(name))} | {text(after.get(name))} | {change} |")
-    print("\nFastest of 5 rounds in turns, on the same machine.")
+    print(f"\nFastest of {ROUNDS} rounds in turns, on the same machine.")
     return 1 if slower else 0
 
 
