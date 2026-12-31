@@ -53,7 +53,7 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0234 | `template-deduction` | `function` | The template arguments cannot be deduced from the call. |
 | E0235 | `ambiguous-call` | `function`, `arguments` | Two or more overloads match equally well. |
 | E0236 | `undefined-function` | `function` | A function is declared and called but never defined. |
-| E0237 | `deleted-function` | `function` | Calling a function declared `= delete` (e.g. copying a `unique_ptr`). |
+| E0237 | `deleted-function` | `function`, `[member]` | Calling a function declared `= delete` (e.g. copying a `unique_ptr`), or copying an object whose class has no copy: `member` is then its first member (or base class) that cannot be copied. It is reported where the copy is made: having such a member is fine. |
 | E0238 | `constraints-not-satisfied` | `function`, `[constraint]` | The template arguments do not satisfy a concept (`Number<std::string>`) or a `requires` clause (`constraint` = `requires-clause`). |
 | E0239 | `no-operator` | `op`, `type` | An operator is used on a class that has none for those operands (`a < b` with `struct P { int x; };`, or `std::sort` of a `std::vector<P>` without a comparator). `op` is `<`, `==`..., `type` the class. Inside the standard library it is reported at the player's call, followed by E0240. |
 | E0240 | `instantiated-from` | `function` | *Note* after an error inside the standard library: the library function (`std::sort<pair<int, int>>`) the player's code at this location used. |

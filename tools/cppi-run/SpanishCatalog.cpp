@@ -61,7 +61,7 @@ constexpr MessageEntry kDiagnostics[] = {
     {"template-deduction", "no se pueden deducir los argumentos de plantilla de '{function}'"},
     {"ambiguous-call", "la llamada a '{function}' con ({arguments}) es ambigua"},
     {"undefined-function", "'{function}' se declaró pero nunca se definió"},
-    {"deleted-function", "'{function}' está eliminada: no se puede usar"},
+    {"deleted-function", "'{function}' está eliminada: no se puede usar[, porque '{member}' no se puede copiar]"},
     {"no-operator", "no hay operator{op} para '{type}'"},
     {"instantiated-from", "en '{function}', usada aquí"},
     {"narrowing", "convertir '{from}' a '{to}' entre llaves puede perder información (narrowing)"},

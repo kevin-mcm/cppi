@@ -536,6 +536,7 @@ BExprPtr ExpressionBinder::make_call(const Callee& callee, std::vector<BExprPtr>
     }
     if (ctx_.templates != nullptr) {
         ctx_.templates->define_if_pending(callee.id, range);  // a class template member, on first use
+        ctx_.declarations->define_if_implicit(callee.id, range);
     }
     const FunctionInfo& info = ctx_.functions[callee.id];
     ctx_.called.insert(callee.id);
@@ -2414,6 +2415,7 @@ BExprPtr ExpressionBinder::new_expr(const ast::NewExpr& n, SourceRange range) {
             node.ctor_args = std::move(*prepared);
             if (ctx_.templates != nullptr) {
                 ctx_.templates->define_if_pending(chosen->id, range);  // a class template member, on first use
+                ctx_.declarations->define_if_implicit(chosen->id, range);
             }
         } else if (!args.empty()) {
             ctx_.report(DiagnosticFactory::no_matching_function(range, info.name, ctx_.overloads->describe(args)));

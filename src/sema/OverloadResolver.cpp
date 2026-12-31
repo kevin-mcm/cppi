@@ -276,7 +276,8 @@ std::optional<Callee> OverloadResolver::resolve(const std::string& name, const s
                                                 const std::vector<BExprPtr>& args, SourceRange call_range) {
     auto chosen = choose(name, candidates, args, call_range);
     if (chosen && !chosen->host && !chosen->intrinsic && ctx_.functions[chosen->id].deleted) {
-        ctx_.report(DiagnosticFactory::deleted_function(call_range, ctx_.functions[chosen->id].display));
+        const FunctionInfo& fn = ctx_.functions[chosen->id];
+        ctx_.report(DiagnosticFactory::deleted_function(call_range, fn.display, fn.deleted_member));
         return std::nullopt;
     }
     return chosen;

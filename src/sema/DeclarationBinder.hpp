@@ -21,6 +21,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -73,6 +74,11 @@ public:
     /// `new T` and `new T[n]` run it on each object. Written on first use.
     /// `site`: the code that needs it, where errors in it are reported.
     [[nodiscard]] std::uint32_t implicit_default_constructor(std::uint32_t record, SourceRange site);
+
+    /// Binds the body of `function` if it is an implicit copy or move that
+    /// nothing had used yet: a class may hold something that cannot be copied
+    /// as long as nobody copies it. `site` is the use, where its errors are reported.
+    void define_if_implicit(std::uint32_t function, SourceRange site);
 
     /// The entry of BoundProgram::thrown for exceptions of `type`.
     [[nodiscard]] std::uint32_t thrown_index(TypeRef type);
@@ -180,10 +186,19 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
-    /// Decides whether copies are plain cell copies and, if a member needs
-    /// its own copy constructor or operator=, writes the implicit ones.
-    void synthesize_copies(std::uint32_t record, const ast::RecordDef& def,
-                           std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>>& bodies);
+    /// Decides whether copies are plain cell copies and, if not, declares the
+    /// implicit copy and move members ([class.copy.ctor], [class.copy.assign]);
+    /// a copy that cannot exist is declared deleted. Their bodies are bound on
+    /// first use (define_if_implicit).
+    void declare_copies(std::uint32_t record);
+    /// How a function takes an object of its own class, if that is all it takes.
+    enum class Takes : std::uint8_t { Other, Copy, Move };
+    /// See Takes; `type` is the class.
+    [[nodiscard]] Takes takes(const FunctionInfo& fn, TypeRef type) const;
+    /// The constructor (operator=, if `assign`) of class `type` that takes a
+    /// const object of the class (one about to go, if `move`) in an implicit
+    /// member of `user`; nullopt if there is none, or it is deleted or not accessible.
+    [[nodiscard]] std::optional<std::uint32_t> copier(TypeRef type, bool assign, bool move, std::uint32_t user) const;
     /// Builds the virtual tables of every polymorphic subobject of `record` and
     /// decides whether it is abstract.
     void build_dispatch(std::uint32_t record);
@@ -221,6 +236,8 @@ private:
     /// The player's `main`, if declared.
     std::optional<std::uint32_t> main_;
     bool deduce_next_ = false;  ///< the next define_body deduces its return type
+    /// Implicit copies and moves whose body is bound on first use.
+    std::set<std::uint32_t> pending_copies_;
     /// Bodies written for defaulted comparisons (kept: the bound tree points into them).
     std::deque<std::vector<ast::Stmt>> synthesized_;
     const std::vector<TypeRef>* generic_autos_ = nullptr;  ///< types for `auto` parameters being resolved

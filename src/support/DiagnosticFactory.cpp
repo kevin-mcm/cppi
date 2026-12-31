@@ -242,8 +242,13 @@ Diagnostic DiagnosticFactory::undefined_function(SourceRange range, const std::s
     return make(DiagCode::UndefinedFunction, range, {{"function", function}});
 }
 
-Diagnostic DiagnosticFactory::deleted_function(SourceRange range, const std::string& function) {
-    return make(DiagCode::DeletedFunction, range, {{"function", function}});
+Diagnostic DiagnosticFactory::deleted_function(SourceRange range, const std::string& function,
+                                               const std::string& member) {
+    std::vector<DiagArg> args{{"function", function}};
+    if (!member.empty()) {
+        args.push_back({"member", member});
+    }
+    return make(DiagCode::DeletedFunction, range, std::move(args));
 }
 
 Diagnostic DiagnosticFactory::feature_locked(SourceRange range, Feature feature) {

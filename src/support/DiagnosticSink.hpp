@@ -42,6 +42,11 @@ public:
     void mute() noexcept { ++muted_; }
     /// Ends one mute(); mutes nest.
     void unmute() noexcept { --muted_; }
+    /// Reports again although muted, until resume_mute() gets what this returns: for code
+    /// that a trial needs but is not part of what it tries.
+    [[nodiscard]] int suspend_mute() noexcept { return std::exchange(muted_, 0); }
+    /// Goes back to the mutes suspend_mute() put aside.
+    void resume_mute(int muted) noexcept { muted_ = muted; }
     /// Errors reported while muted, in total.
     [[nodiscard]] std::size_t dropped_errors() const noexcept { return dropped_errors_; }
     /// True while at least one mute() is active.

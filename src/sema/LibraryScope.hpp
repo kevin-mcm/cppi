@@ -23,7 +23,8 @@ public:
     LibraryScope(AnalysisContext& ctx, SourceRange site, std::string entry = {})
         : ctx_(ctx), previous_site_(ctx.library_site), previous_entry_(ctx.library_entry) {
         if (ctx_.library_depth == 0) {
-            ctx_.library_site = site;
+            // Used from an implicit member function, which has no lines of its own.
+            ctx_.library_site = site.begin.line != 0 ? site : ctx_.implicit_site;
             ctx_.library_entry = std::move(entry);
         }
         ++ctx_.library_depth;

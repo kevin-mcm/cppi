@@ -90,7 +90,7 @@ struct RecordInfo {
     std::vector<BaseInfo> bases;                                             ///< direct bases, in declaration order
     std::map<std::string, std::vector<std::uint32_t>, std::less<>> methods;  ///< name -> function ids
     std::map<std::string, std::vector<std::uint32_t>, std::less<>> method_templates;  ///< name -> template ids
-    std::vector<std::uint32_t> constructors;  ///< including an implicit copy constructor
+    std::vector<std::uint32_t> constructors;  ///< including the implicit copy and move constructors, if written
     /// The implicit default constructor, written when `new` needs one (see
     /// DeclarationBinder::implicit_default_constructor). Not in `constructors`.
     std::optional<std::uint32_t> implicit_default_constructor;

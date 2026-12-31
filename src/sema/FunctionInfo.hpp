@@ -63,7 +63,9 @@ struct FunctionInfo {
     ast::Access access = ast::Access::Public;
 
     bool library = false;  ///< part of the standard library prelude
-    bool deleted = false;  ///< `= delete`: choosing it is an error
+    bool deleted = false;  ///< `= delete`, or an implicit member that cannot exist: choosing it is an error
+    /// An implicit copy that cannot exist: the first member or base that cannot be copied, if that is why.
+    std::string deleted_member;
     /// `explicit` constructor or conversion operator.
     bool is_explicit = false;
     bool is_constexpr = false;  ///< may run at compile time (ConstexprInterpreter)
@@ -75,7 +77,9 @@ struct FunctionInfo {
     enum class Implicit : std::uint8_t {
         None,
         CopyConstructor,
+        MoveConstructor,
         CopyAssignment,
+        MoveAssignment,
         DefaultConstructor,
         EqualityComparison,
         ThreeWayComparison

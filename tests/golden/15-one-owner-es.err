@@ -1,0 +1,3 @@
+examples/levels/13-one-owner.cpp:11:14: error E0237: 'Barn::Barn' está eliminada: no se puede usar, porque 'hay' no se puede copiar
+  11 | Barn third = second;
+     |              ^~~~~~

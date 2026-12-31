@@ -78,17 +78,25 @@ public:
     /// constructor `fn` (its initializer list), then nothing else: the body
     /// follows. `self` is `*this`.
     bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out);
-    /// Body of an implicit copy constructor: copies every base and member
-    /// from `*other` (members run their own copy constructors).
-    bool copy_members(std::uint32_t record, BExprPtr other, std::vector<BStmt>& out);
-    /// Body of an implicit operator=: assigns every base and member (headers
-    /// stay: the object keeps its dynamic type).
-    bool assign_members(std::uint32_t record, BExprPtr other, std::vector<BStmt>& out);
+    /// Body of an implicit copy constructor (move constructor, if `move`):
+    /// copies (moves) every base and member from `*other` (members run their own).
+    bool copy_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out);
+    /// Body of an implicit operator=: assigns every base and member, moving
+    /// them if `move` (headers stay: the object keeps its dynamic type).
+    bool assign_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out);
 
     /// Destroys `record`'s members and bases, in reverse order (end of a destructor).
     void destroy_members(std::uint32_t record, std::vector<BStmt>& out);
 
 private:
+    /// What an implicit member does with each member of the class.
+    struct Transfer {
+        bool assign = false;  ///< to an object that exists (operator=), not a new one
+        bool move = false;    ///< from an object about to go: its moves, if it has them
+    };
+    /// Copies or moves `source` into `target`, both of `type`: element by
+    /// element for arrays, as plain cells when nothing has to run.
+    bool transfer(BExprPtr target, BExprPtr source, TypeRef type, Transfer how, std::vector<BStmt>& out);
     /// Matches designated initializers `{.x = 5}` to the fields of aggregate `type`
     /// (`given[i]` is field i's initializer, or null); false after reporting.
     bool designate(TypeRef type, const ast::InitList& list, std::vector<const ast::Expr*>& given);

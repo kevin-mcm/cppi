@@ -11,6 +11,8 @@
 #include <gtest/gtest.h>
 
 #include <string>
+#include <string_view>
+#include <vector>
 
 using namespace cppi;
 using cppi_test::Calls;
@@ -23,11 +25,35 @@ using cppi_test::standard;
 
 namespace {
 
+const Options cpp98 = standard(Standard::Cpp98);
 const Options cpp11 = standard(Standard::Cpp11);
 const Options cpp14 = standard(Standard::Cpp14);
 const Options cpp17 = standard(Standard::Cpp17);
 const Options cpp20 = standard(Standard::Cpp20);
 const Options cpp23 = standard(Standard::Cpp23);
+
+/// A member that cannot be copied, only moved, and one that cannot do either.
+const std::string kBarn = R"(
+    #include <memory>
+    #include <utility>
+    struct Barn { std::unique_ptr<int> hay; int cows = 0; };
+    class Tractor {
+    public:
+        Tractor() : fuel(3) {}
+        Tractor(const Tractor&) = delete;
+        Tractor& operator=(const Tractor&) = delete;
+        int fuel;
+    };
+    struct Farm { Tractor tractor; int cows = 2; };
+)";
+
+/// The only error of `kBarn` followed by `code`, which must not compile.
+Diagnostic barn_error(std::string_view code) {
+    const auto r = run(kBarn + std::string(code), cpp20);
+    SCOPED_TRACE(::testing::Message() << "program: " << code);
+    CPPI_REQUIRE(r.compiled.diagnostics.size() == 1);
+    return r.compiled.diagnostics.front();
+}
 
 }  // namespace
 
@@ -308,6 +334,278 @@ TEST(Modern, AggregatesWithLibraryMembersStillUseBraces) {
         std::cout << ann.name << " " << copy.name << " " << copy.age;
     )";
     EXPECT_EQ(printed(program), "Ann Annie 31");
+}
+
+TEST(Modern, AClassMayHoldSomethingThatCannotBeCopied) {
+    // The class is fine as long as nothing copies it ([class.copy.ctor]).
+    EXPECT_EQ(printed(kBarn + R"(
+        int main() {
+            Barn barn;
+            barn.hay = std::make_unique<int>(7);
+            Farm farm;
+            std::cout << *barn.hay << barn.cows << farm.tractor.fuel << farm.cows;
+        }
+    )",
+                      cpp20),
+              "7032");
+    // Constructors, destructors, private members, bases, arrays and other classes that hold it.
+    EXPECT_EQ(printed(kBarn + R"(
+        class Shed {
+        public:
+            Shed(int n) { barn.hay = std::make_unique<int>(n); }
+            ~Shed() { std::cout << "bye"; }
+            int hay() const { return *barn.hay; }
+        private:
+            Barn barn;
+        };
+        struct Big : Farm { Tractor more[2]; Barn barn; };
+        int main() {
+            Shed shed(4);
+            Big big;
+            std::cout << shed.hay() << big.more[1].fuel << big.cows;
+        }
+    )",
+                      cpp20),
+              "432bye");
+    // The C++98 way to forbid copies: private and never defined.
+    EXPECT_EQ(printed(R"(
+        class Noncopyable {
+        protected:
+            Noncopyable() {}
+        private:
+            Noncopyable(const Noncopyable&);
+            Noncopyable& operator=(const Noncopyable&);
+        };
+        class Game : public Noncopyable { public: int level; };
+        struct Console { Game game; };
+        int main() { Console c; c.game.level = 5; std::cout << c.game.level; }
+    )",
+                      cpp98),
+              "5");
+    // A tree: each node owns its children.
+    EXPECT_EQ(printed(R"(
+        #include <memory>
+        struct Node {
+            int value;
+            std::unique_ptr<Node> left;
+            std::unique_ptr<Node> right;
+            Node(int v) : value(v) {}
+        };
+        void insert(std::unique_ptr<Node>& node, int v) {
+            if (node) {
+                insert(v < node->value ? node->left : node->right, v);
+            } else {
+                node = std::make_unique<Node>(v);
+            }
+        }
+        int sum(const std::unique_ptr<Node>& node) {
+            return node ? node->value + sum(node->left) + sum(node->right) : 0;
+        }
+        int main() {
+            std::unique_ptr<Node> root;
+            insert(root, 5); insert(root, 3); insert(root, 8);
+            std::cout << sum(root);
+        }
+    )",
+                      cpp20),
+              "16");
+    // A container of them: copying it is the error, not having it.
+    EXPECT_EQ(printed(R"(
+        #include <memory>
+        #include <vector>
+        struct Herd { std::vector<std::unique_ptr<int>> cows; };
+        int main() { Herd h; h.cows.resize(3); std::cout << h.cows.size(); }
+    )",
+                      cpp20),
+              "3");
+}
+
+TEST(Modern, CopyingAClassThatHoldsSomethingThatCannotBeCopied) {
+    struct Case {
+        std::string_view code;
+        std::string_view function;
+        std::string_view member;
+        SourceLocation at;
+    };
+    const std::vector<Case> cases{
+        {"Barn a;\nBarn b = a;", "Barn::Barn", "hay", {14, 10}},
+        {"Barn a;\nBarn b(a);", "Barn::Barn", "hay", {14, 6}},
+        {"Barn a; Barn b;\nb = a;", "Barn::operator=", "hay", {14, 1}},
+        {"Farm a;\nFarm b = a;", "Farm::Farm", "tractor", {14, 10}},
+        {"Farm a;\nFarm b = std::move(a);", "Farm::Farm", "tractor", {14, 10}},
+        {"Farm a; Farm b;\nb = std::move(a);", "Farm::operator=", "tractor", {14, 1}},
+        {"void f(Barn b) {}\nBarn a;\nf(a);", "Barn::Barn", "hay", {15, 3}},
+        {"struct Big : Farm {};\nBig a;\nBig b = a;", "Big::Big", "Farm", {15, 9}},
+        {"struct Two { Barn both[2]; };\nTwo a;\nTwo b = a;", "Two::Two", "both", {15, 9}},
+    };
+    for (const Case& c : cases) {
+        const auto d = barn_error(c.code);
+        SCOPED_TRACE(::testing::Message() << "program: " << c.code << "\n" << to_debug_string(d));
+        EXPECT_EQ(d.code, DiagCode::DeletedFunction);
+        EXPECT_EQ(d.range.begin, c.at);
+        EXPECT_EQ(d.arg_text("function"), c.function);
+        EXPECT_EQ(d.arg_text("member"), c.member);
+    }
+    // Written by hand: nothing to add.
+    const auto by_hand = barn_error("Tractor a;\nTractor b = a;");
+    EXPECT_EQ(by_hand.code, DiagCode::DeletedFunction);
+    EXPECT_EQ(by_hand.arg("member"), nullptr);
+    // The error of a container is found where it is copied, in the player's code.
+    const auto r =
+        run("#include <memory>\n#include <vector>\nstruct Herd { std::vector<std::unique_ptr<int>> cows; };\n"
+            "Herd a;\nHerd b = a;",
+            cpp20);
+    CPPI_REQUIRE(!r.compiled.ok());
+    EXPECT_EQ(r.compiled.diagnostics.front().code, DiagCode::DeletedFunction);
+    EXPECT_EQ(r.compiled.diagnostics.front().range.begin.line, 5U);
+}
+
+TEST(Modern, ImplicitMovesMoveEachMember) {
+    // Moved from: the pointer goes, as with a unique_ptr on its own.
+    EXPECT_EQ(printed(kBarn + R"(
+        Barn make(int n) { Barn b; b.hay = std::make_unique<int>(n); b.cows = n; return b; }
+        int eat(Barn b) { return *b.hay; }
+        int main() {
+            Barn a = make(6);
+            Barn b = std::move(a);
+            std::cout << (a.hay ? "full " : "empty ") << *b.hay << b.cows;
+            a = std::move(b);
+            std::cout << (b.hay ? " full " : " empty ") << *a.hay;
+            std::cout << eat(std::move(a)) << (a.hay ? " full" : " empty");
+            Barn* c = new Barn(make(8));
+            std::cout << " " << *c->hay;
+            delete c;
+        }
+    )",
+                      cpp20),
+              "empty 66 empty 66 empty 8");
+    // Only what has a move of its own is moved; a class that says how it is copied, moved or
+    // destroyed has no implicit moves ([class.copy.ctor], [class.copy.assign]).
+    const std::string token = R"(
+        #include <utility>
+        struct Token {
+            int n;
+            Token(int v) : n(v) {}
+            Token(const Token& o) : n(o.n) { std::cout << "copy "; }
+            Token(Token&& o) : n(o.n) { o.n = 0; std::cout << "move "; }
+            Token& operator=(const Token& o) { n = o.n; std::cout << "copy= "; return *this; }
+            Token& operator=(Token&& o) { n = o.n; o.n = 0; std::cout << "move= "; return *this; }
+        };
+    )";
+    EXPECT_EQ(printed(token + R"(
+        struct Bag { Token t; int size; Bag(int n) : t(n), size(n) {} };
+        struct Sack : Bag { Sack(int n) : Bag(n) {} };
+        int main() {
+            Bag a(1);
+            Bag b = a;
+            Bag c = std::move(a);
+            a = b;
+            a = std::move(b);
+            Sack d(5);
+            Sack e = std::move(d);
+            std::cout << a.t.n << b.t.n << c.t.n << d.t.n << e.t.n << e.size;
+        }
+    )",
+                      cpp20),
+              "copy move copy= move= move 101055");
+    EXPECT_EQ(printed(token + R"(
+        struct Bag { Token t; Bag(int n) : t(n) {} ~Bag() {} };
+        int main() { Bag a(1); Bag b = std::move(a); b = std::move(a); std::cout << a.t.n; }
+    )",
+                      cpp20),
+              "copy copy= 1");
+}
+
+TEST(Modern, DefaultedCopiesAndMoves) {
+    EXPECT_EQ(printed(R"(
+        #include <memory>
+        #include <utility>
+        class Barn {
+        public:
+            Barn(int n) : hay(new int(n)) {}
+            ~Barn() {}
+            Barn(const Barn&) = default;  // deleted: never used
+            Barn& operator=(const Barn&) = default;
+            Barn(Barn&&) = default;
+            Barn& operator=(Barn&&) = default;
+            std::unique_ptr<int> hay;
+        };
+        int main() {
+            Barn a(3);
+            Barn b = std::move(a);
+            Barn c(4);
+            c = std::move(b);
+            std::cout << *c.hay << (a.hay || b.hay ? "full" : "empty");
+        }
+    )",
+                      cpp20),
+              "3empty");
+    const auto r =
+        run("#include <memory>\nstruct Barn { Barn() {} Barn(const Barn&) = default; std::unique_ptr<int> hay; };\n"
+            "Barn a;\nBarn b = a;",
+            cpp20);
+    CPPI_REQUIRE(r.compiled.diagnostics.size() == 1);
+    EXPECT_EQ(r.compiled.diagnostics.front().code, DiagCode::DeletedFunction);
+    EXPECT_EQ(r.compiled.diagnostics.front().range.begin.line, 4U);
+}
+
+TEST(Modern, DeclaringAMoveDeletesTheImplicitCopies) {
+    constexpr std::string_view kFarm =
+        "#include <utility>\nstruct Farm { int n; Farm() : n(1) {} Farm(Farm&& o) : n(o.n) { o.n = 0; } };\n";
+    EXPECT_EQ(compile_error(std::string(kFarm) + "Farm a; Farm b = a;", cpp11), DiagCode::DeletedFunction);
+    EXPECT_EQ(compile_error(std::string(kFarm) + "Farm a; Farm b; b = a;", cpp11), DiagCode::DeletedFunction);
+    EXPECT_EQ(printed(std::string(kFarm) + "Farm a; Farm b = std::move(a); std::cout << a.n << b.n;", cpp11), "01");
+}
+
+TEST(Modern, AnAssignmentFromAnotherTypeKeepsTheImplicitOne) {
+    // Only operator= taking the class itself replaces the implicit copy ([class.copy.assign]).
+    EXPECT_EQ(printed(R"(
+        struct Meters { int n; Meters& operator=(int v) { n = v; return *this; } };
+        struct Road { Meters length; int lanes; };
+        struct Highway : Meters { int exits; };
+        int main() {
+            Meters a, b;
+            a = 3;
+            b = a;
+            Road r, s;
+            r.length = 5;
+            r.lanes = 2;
+            s = r;
+            Highway h, i;
+            h.n = 7;
+            h.exits = 1;
+            i = h;
+            std::cout << b.n << s.length.n << s.lanes << i.n << i.exits;
+        }
+    )",
+                      cpp98),
+              "35271");
+}
+
+TEST(Modern, CopiesFirstUsedInsideAConceptCheck) {
+    EXPECT_EQ(printed(R"(
+        #include <string>
+        #include <vector>
+        struct Cow { std::string name; std::vector<int> milk; };
+        template <class T> T same(T a) { return a; }
+        template <class T> concept Copyable = requires(T a) { same(a); };
+        int main() {
+            static_assert(Copyable<Cow>);
+            Cow c;
+            c.name = "Lola";
+            c.milk.push_back(4);
+            const Cow d = same(c);
+            std::cout << d.name << d.milk[0];
+        }
+    )",
+                      cpp20),
+              "Lola4");
+    EXPECT_EQ(printed(kBarn + R"(
+        template <class T> concept Copyable = requires(const T& a) { T(a); };
+        int main() { std::cout << Copyable<int> << Copyable<Barn> << Copyable<Farm>; }
+    )",
+                      cpp20),
+              "100");
 }
 
 TEST(Modern, MoveSemanticsDeletedFunctionsAndSmartPointers) {

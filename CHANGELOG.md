@@ -4,6 +4,13 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Fixed
+- A class may hold something that cannot be copied, as in C++: `struct Barn { std::unique_ptr<int> hay; };`, a class derived from a noncopyable one, a lambda that captures a `unique_ptr`. It gave E0237 at line 0 even if nothing copied it. Now:
+  - only copying it is an error (E0237), at the line that copies, and the new argument `member` says which member cannot be copied;
+  - classes get the implicit move constructor and move assignment, so `Barn b = std::move(a);` moves each member;
+  - `= default` works for moves, and a class with a move of its own has no implicit copies;
+  - an `operator=` for another type (`operator=(int)`) no longer hides the implicit copy assignment: it gave E0203.
+
 ## [1.0.0] - 2026-11-22
 
 The first stable release: from here on the public API follows SemVer.

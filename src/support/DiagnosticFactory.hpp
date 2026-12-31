@@ -123,8 +123,9 @@ public:
     [[nodiscard]] static Diagnostic template_deduction(SourceRange range, const std::string& function);
     /// DiagCode::UndefinedFunction (E0236); args: function (declared, called, never defined).
     [[nodiscard]] static Diagnostic undefined_function(SourceRange range, const std::string& function);
-    /// DiagCode::DeletedFunction (E0237); args: function.
-    [[nodiscard]] static Diagnostic deleted_function(SourceRange range, const std::string& function);
+    /// DiagCode::DeletedFunction (E0237); args: function, [member] (empty: not given).
+    [[nodiscard]] static Diagnostic deleted_function(SourceRange range, const std::string& function,
+                                                     const std::string& member);
 
     // --- 3xx language features ---------------------------------------------
     /// DiagCode::FeatureLocked (E0300); args: feature.

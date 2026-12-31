@@ -61,7 +61,7 @@ constexpr MessageEntry kDiagnostics[] = {
     {"template-deduction", "cannot deduce the template arguments of '{function}'"},
     {"ambiguous-call", "the call to '{function}' with ({arguments}) is ambiguous"},
     {"undefined-function", "'{function}' is declared but never defined"},
-    {"deleted-function", "'{function}' is deleted: it cannot be used"},
+    {"deleted-function", "'{function}' is deleted: it cannot be used[, because '{member}' cannot be copied]"},
     {"no-operator", "there is no operator{op} for '{type}'"},
     {"instantiated-from", "in '{function}', used here"},
     {"narrowing", "converting '{from}' to '{to}' inside braces may lose information (narrowing)"},

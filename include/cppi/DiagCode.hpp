@@ -61,7 +61,7 @@ enum class DiagCode : std::uint16_t {
     TemplateDeduction = 234,        ///< args: function
     AmbiguousCall = 235,            ///< args: function, arguments
     UndefinedFunction = 236,        ///< args: function (declared, called, never defined)
-    DeletedFunction = 237,          ///< args: function
+    DeletedFunction = 237,          ///< args: function, [member] (that cannot be copied)
     ConstraintsNotSatisfied = 238,  ///< args: function, [constraint] (C++20 concepts)
     NoOperator = 239,               ///< args: op, type (a class without that operator)
     InstantiatedFrom = 240,         ///< note; args: function (the library code the error above is in)

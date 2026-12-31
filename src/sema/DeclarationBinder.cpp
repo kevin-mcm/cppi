@@ -552,19 +552,12 @@ std::optional<TypeRef> DeclarationBinder::bind_lambda(const ast::LambdaExpr& lam
         layout_record(record);
         types.record_at(record).complete = true;
         build_dispatch(record);
-        std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>> bodies;
-        ast::RecordDef none;
-        none.name = types.record_at(record).name;
-        none.name_range = range;
-        synthesize_copies(record, none, bodies);
+        declare_copies(record);
         std::vector<Scope*> chain;
         for (Scope* scope : ctx_.symbols.snapshot()) {
             if (scope->kind() == Scope::Kind::Global || scope->kind() == Scope::Kind::Namespace) {
                 chain.push_back(scope);
             }
-        }
-        for (const auto& [body_id, body_decl] : bodies) {
-            define_body(body_id, body_decl);
         }
         ctx_.templates->declare_generic_lambda(record, decl, static_cast<std::size_t>(autos), std::move(chain),
                                                !lambda.is_mutable, !lambda.has_return_type);
@@ -588,11 +581,7 @@ std::optional<TypeRef> DeclarationBinder::bind_lambda(const ast::LambdaExpr& lam
     layout_record(record);
     types.record_at(record).complete = true;
     build_dispatch(record);
-    std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>> bodies;
-    ast::RecordDef none;
-    none.name = types.record_at(record).name;
-    none.name_range = range;
-    synthesize_copies(record, none, bodies);
+    declare_copies(record);
 
     // The body sees the namespaces around it and its captures (as members),
     // not the enclosing function's other variables.
@@ -605,9 +594,6 @@ std::optional<TypeRef> DeclarationBinder::bind_lambda(const ast::LambdaExpr& lam
     auto previous = ctx_.symbols.isolate(std::move(chain));
     deduce_next_ = !lambda.has_return_type;
     define_body(id, &decl);
-    for (const auto& [body_id, body_decl] : bodies) {
-        define_body(body_id, body_decl);
-    }
     ctx_.symbols.restore(std::move(previous));
     return type;
 }
@@ -1104,14 +1090,18 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
             body.statements.push_back(std::move(cleanup));
         }
     } else if ((info.implicit == FunctionInfo::Implicit::CopyConstructor ||
-                info.implicit == FunctionInfo::Implicit::CopyAssignment) &&
+                info.implicit == FunctionInfo::Implicit::MoveConstructor ||
+                info.implicit == FunctionInfo::Implicit::CopyAssignment ||
+                info.implicit == FunctionInfo::Implicit::MoveAssignment) &&
                info.record) {
+        const bool move = info.implicit == FunctionInfo::Implicit::MoveConstructor ||
+                          info.implicit == FunctionInfo::Implicit::MoveAssignment;
         Symbol* other_symbol = ctx_.symbols.current().find("__other");
         auto other = ctx_.expressions->variable(*other_symbol, "__other", info.range);
-        if (info.implicit == FunctionInfo::Implicit::CopyConstructor) {
-            ctx_.initializers->copy_members(*info.record, std::move(other), body.statements);
+        if (info.is_constructor) {
+            ctx_.initializers->copy_members(*info.record, std::move(other), move, body.statements);
         } else {
-            ctx_.initializers->assign_members(*info.record, std::move(other), body.statements);
+            ctx_.initializers->assign_members(*info.record, std::move(other), move, body.statements);
             BReturn r;
             auto self = ctx_.expressions->this_pointer(info.range);
             r.value = std::move(*self);
@@ -1541,14 +1531,17 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
         info.is_constexpr = m.return_type.is_constexpr;
         info.is_consteval = m.return_type.is_consteval && ctx_.features.allow(Feature::Consteval, m.return_type.range);
         if (m.is_defaulted) {
-            // `= default`: the compiler's version of a copy constructor or
-            // assignment; other members get an empty body.
+            // `= default`: the compiler's version of a copy or move constructor
+            // or assignment; other members get an empty body.
             const bool copy_like = info.params.size() == 1 && types.is_reference(info.params[0].type);
+            const bool move_like = copy_like && types.is_rvalue_reference(info.params[0].type);
             if (ctor && copy_like) {
-                info.implicit = FunctionInfo::Implicit::CopyConstructor;
+                info.implicit =
+                    move_like ? FunctionInfo::Implicit::MoveConstructor : FunctionInfo::Implicit::CopyConstructor;
                 info.params[0].name = "__other";
             } else if (name == "operator=" && copy_like) {
-                info.implicit = FunctionInfo::Implicit::CopyAssignment;
+                info.implicit =
+                    move_like ? FunctionInfo::Implicit::MoveAssignment : FunctionInfo::Implicit::CopyAssignment;
                 info.params[0].name = "__other";
             } else if ((name == "operator==" || name == "operator<=>") && copy_like &&
                        ctx_.features.allow(Feature::ThreeWayComparison, m.declarator.range)) {
@@ -1594,6 +1587,11 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
             ok = false;
             continue;
         }
+        const bool copies = info.implicit == FunctionInfo::Implicit::CopyConstructor ||
+                            info.implicit == FunctionInfo::Implicit::MoveConstructor ||
+                            info.implicit == FunctionInfo::Implicit::CopyAssignment ||
+                            info.implicit == FunctionInfo::Implicit::MoveAssignment;
+        info.defined = info.defined || copies;
         const std::uint32_t id = add_function(std::move(info));
         RecordInfo& r = types.record_at(record);
         if (ctor) {
@@ -1616,7 +1614,7 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
                 entry->functions.push_back(Callee{false, id});
             }
         }
-        if (m.body || m.is_defaulted) {
+        if (m.body || (m.is_defaulted && !copies)) {  // defaulted copies: see declare_copies
             bodies.emplace_back(id, &m);
         }
     }
@@ -1742,7 +1740,7 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
 
     types.record_at(record).complete = true;
     build_dispatch(record);
-    synthesize_copies(record, def, bodies);
+    declare_copies(record);
     (void)ok;
 
     for (const auto& [id, decl] : bodies) {
@@ -1756,68 +1754,186 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
     }
 }
 
-void DeclarationBinder::synthesize_copies(std::uint32_t record, const ast::RecordDef& def,
-                                          std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>>& bodies) {
+DeclarationBinder::Takes DeclarationBinder::takes(const FunctionInfo& fn, TypeRef type) const {
+    const TypeTable& types = ctx_.types;
+    if (fn.params.size() != 1) {
+        return Takes::Other;
+    }
+    const TypeRef param = fn.params.front().type;
+    if (param == type) {
+        return Takes::Copy;  // operator=(T)
+    }
+    if (!types.is_reference(param) || types.info(param).target != type) {
+        return Takes::Other;
+    }
+    return types.is_rvalue_reference(param) ? Takes::Move : Takes::Copy;
+}
+
+std::optional<std::uint32_t> DeclarationBinder::copier(TypeRef type, bool assign, bool move, std::uint32_t user) const {
+    const TypeTable& types = ctx_.types;
+    const RecordInfo& r = types.record(type);
+    const auto assignments = r.methods.find("operator=");
+    std::optional<std::uint32_t> chosen;
+    for (const std::uint32_t id : assign ? assignments->second : r.constructors) {
+        const FunctionInfo& fn = ctx_.functions[id];
+        const Takes how = takes(fn, type);
+        if (how == Takes::Move && move) {
+            chosen = id;
+            break;  // better than a copy for an object about to go
+        }
+        const bool takes_const =
+            how == Takes::Copy && (fn.params.front().type == type || types.info(fn.params.front().type).target_const);
+        if (takes_const) {
+            chosen = id;
+        }
+    }
+    if (!chosen || ctx_.functions[*chosen].deleted ||
+        !ctx_.expressions->members().accessible(ctx_.functions[*chosen].access, types.info(type).decl, user)) {
+        return std::nullopt;
+    }
+    return chosen;
+}
+
+void DeclarationBinder::declare_copies(std::uint32_t record) {
     TypeTable& types = ctx_.types;
     const TypeRef type = types.record_type(record);
-    RecordInfo& r = types.record_at(record);
-    const TypeRef const_ref = types.reference_to(type, true);
 
-    bool user_copy = false;
-    for (const std::uint32_t id : r.constructors) {
-        const auto& params = ctx_.functions[id].params;
-        user_copy = user_copy || (params.size() == 1 && types.is_reference(params[0].type) &&
-                                  types.info(params[0].type).target == type);
-    }
-    const bool user_assign = r.methods.contains("operator=");
-
-    bool members_copy = true;
-    bool members_assign = !r.has_header;  // assignment must keep the dynamic type
-    auto visit = [&](TypeRef t) {
-        while (types.is_array(t)) {
-            t = types.info(t).target;
-        }
-        if (types.is_record(t)) {
-            members_copy = members_copy && types.record(t).trivial_copy;
-            members_assign = members_assign && types.record(t).trivial_assign;
-        }
+    // What the class declares itself: it replaces the implicit members, or keeps them from existing.
+    struct Declared {
+        bool copy = false;
+        bool move = false;
     };
-    for (const BaseInfo& b : r.bases) {
-        visit(b.type);
-    }
-    for (const FieldInfo& f : r.fields) {
-        visit(f.type);
-    }
-    r.trivial_copy = !user_copy && members_copy;
-    r.trivial_assign = !user_assign && members_assign;
+    const auto declared = [&](const std::vector<std::uint32_t>& ids) {
+        Declared found;
+        for (const std::uint32_t id : ids) {
+            const Takes how = takes(ctx_.functions[id], type);
+            found.copy = found.copy || how == Takes::Copy;
+            found.move = found.move || how == Takes::Move;
+        }
+        return found;
+    };
+    const RecordInfo& r = types.record_at(record);
+    const auto assignments = r.methods.find("operator=");
+    const bool assigns = assignments != r.methods.end();
+    const Declared constructors = declared(r.constructors);
+    const Declared assigners = assigns ? declared(assignments->second) : Declared{};
+    const bool destructor = r.destructor && ctx_.functions[*r.destructor].decl != nullptr;
+    const bool moves = constructors.move || assigners.move;
 
-    auto implicit = [&](std::string name, TypeRef result, FunctionInfo::Implicit kind) {
+    // What its members and bases can do.
+    struct Parts {
+        bool trivial = true;   ///< plain cell copies
+        bool movable = true;   ///< each one can be moved, or copied instead
+        bool moves = false;    ///< some one is moved by a function of its own
+        std::string uncopied;  ///< the first one that cannot be copied
+    };
+    const auto parts = [&](bool assign) {
+        Parts out;
+        const auto visit = [&](TypeRef t, const std::string& name) {
+            while (types.is_array(t)) {
+                t = types.info(t).target;
+            }
+            if (!types.is_record(t) || (assign ? types.record(t).trivial_assign : types.record(t).trivial_copy)) {
+                return;
+            }
+            out.trivial = false;
+            if (!copier(t, assign, false, record) && out.uncopied.empty()) {
+                out.uncopied = name;
+            }
+            const auto mover = copier(t, assign, true, record);
+            out.movable = out.movable && mover.has_value();
+            out.moves = out.moves || (mover && takes(ctx_.functions[*mover], t) == Takes::Move);
+        };
+        for (const BaseInfo& b : r.bases) {
+            visit(b.type, types.record_at(b.record).name);
+        }
+        for (const FieldInfo& f : r.fields) {
+            visit(f.type, f.name);
+        }
+        return out;
+    };
+
+    const auto declare = [&](FunctionInfo::Implicit kind, bool deleted, const std::string& uncopied) {
+        const bool move =
+            kind == FunctionInfo::Implicit::MoveConstructor || kind == FunctionInfo::Implicit::MoveAssignment;
+        const RecordInfo& self = types.record_at(record);
         FunctionInfo info;
-        info.name = std::move(name);
-        info.display = types.record_at(record).name + "::" + info.name;
-        info.return_type = result;
+        info.is_constructor =
+            kind == FunctionInfo::Implicit::CopyConstructor || kind == FunctionInfo::Implicit::MoveConstructor;
+        info.name = info.is_constructor ? self.name : "operator=";
+        info.display = self.name + "::" + info.name;
+        info.return_type = info.is_constructor ? TypeTable::kVoid : types.reference_to(type, false);
         ParamInfo other;
         other.name = "__other";
-        other.type = const_ref;
+        other.type = types.reference_to(type, !move, move);
         info.params.push_back(other);
-        info.range = def.name_range;
+        info.range = self.range;
         info.record = record;
-        info.is_constructor = kind == FunctionInfo::Implicit::CopyConstructor;
         info.implicit = kind;
         info.defined = true;
-        return add_function(std::move(info));
+        info.deleted = deleted;
+        info.deleted_member = uncopied;
+        const bool constructor = info.is_constructor;
+        const std::uint32_t id = add_function(std::move(info));
+        if (constructor) {
+            types.record_at(record).constructors.push_back(id);
+        } else {
+            types.record_at(record).methods["operator="].push_back(id);
+        }
+        if (!deleted) {
+            pending_copies_.insert(id);
+        }
     };
-    if (!user_copy && !members_copy) {
-        const std::uint32_t id = implicit(def.name, TypeTable::kVoid, FunctionInfo::Implicit::CopyConstructor);
-        types.record_at(record).constructors.push_back(id);
-        bodies.emplace_back(id, nullptr);
+    const auto members = [&](bool assign, bool trivial, const Declared& own, FunctionInfo::Implicit copy,
+                             FunctionInfo::Implicit move) {
+        const Parts of = parts(assign);
+        const bool plain = trivial && of.trivial && !own.copy && !moves;
+        if (assign) {
+            types.record_at(record).trivial_assign = plain;
+        } else {
+            types.record_at(record).trivial_copy = plain;
+        }
+        // `= default` for one that cannot exist deletes it too ([dcl.fct.def.default]).
+        const std::vector<std::uint32_t> written = !assign   ? types.record_at(record).constructors
+                                                   : assigns ? types.record_at(record).methods["operator="]
+                                                             : std::vector<std::uint32_t>{};
+        for (const std::uint32_t id : written) {
+            FunctionInfo& fn = ctx_.functions[id];
+            if ((fn.implicit == copy && !of.uncopied.empty()) || (fn.implicit == move && !of.movable)) {
+                fn.deleted = true;
+                fn.deleted_member = of.uncopied;
+            } else if (fn.implicit == copy || fn.implicit == move) {
+                pending_copies_.insert(id);
+            }
+        }
+        if (!own.copy && !plain) {
+            declare(copy, moves || !of.uncopied.empty(), moves ? std::string() : of.uncopied);
+        }
+        const bool says_nothing = !constructors.copy && !assigners.copy && !moves && !destructor;
+        if (says_nothing && of.moves && of.movable) {
+            declare(move, false, {});
+        }
+    };
+    members(false, true, constructors, FunctionInfo::Implicit::CopyConstructor,
+            FunctionInfo::Implicit::MoveConstructor);
+    // Assigning keeps the dynamic type (the header stays), and any operator= hides the plain copy.
+    members(true, !r.has_header && !assigns, assigners, FunctionInfo::Implicit::CopyAssignment,
+            FunctionInfo::Implicit::MoveAssignment);
+}
+
+void DeclarationBinder::define_if_implicit(std::uint32_t function, SourceRange site) {
+    if (pending_copies_.erase(function) == 0) {
+        return;
     }
-    if (!user_assign && !members_assign) {
-        const std::uint32_t id =
-            implicit("operator=", types.reference_to(type, false), FunctionInfo::Implicit::CopyAssignment);
-        types.record_at(record).methods["operator="].push_back(id);
-        bodies.emplace_back(id, nullptr);
+    const SourceRange previous = ctx_.implicit_site;
+    if (site.begin.line != 0) {  // else used from another implicit member: the same site
+        ctx_.implicit_site = site;
     }
+    // Not part of a trial that uses it: it is written once, and its errors are the program's.
+    const int muted = ctx_.sink.suspend_mute();
+    define_body(function, ctx_.functions[function].decl);
+    ctx_.sink.resume_mute(muted);
+    ctx_.implicit_site = previous;
 }
 
 void DeclarationBinder::layout_record(std::uint32_t record) {

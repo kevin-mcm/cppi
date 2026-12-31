@@ -1003,7 +1003,42 @@ bool InitializerBinder::construct_base(BExprPtr target, std::uint32_t base_recor
     return true;
 }
 
-bool InitializerBinder::copy_members(std::uint32_t record, BExprPtr other, std::vector<BStmt>& out) {
+bool InitializerBinder::transfer(BExprPtr target, BExprPtr source, TypeRef type, Transfer how,
+                                 std::vector<BStmt>& out) {
+    TypeTable& types = ctx_.types;
+    TypeRef object = type;
+    while (types.is_array(object)) {
+        object = types.info(object).target;
+    }
+    const bool trivial = !types.is_record(object) ||
+                         (how.assign ? types.record(object).trivial_assign : types.record(object).trivial_copy);
+    if (trivial) {
+        out.push_back(stmt(SourceRange{}, BCopy{std::move(target), std::move(source), types.cells(type)}));
+        return true;
+    }
+    if (types.is_array(type)) {
+        const TypeInfo array = types.info(type);
+        bool ok = true;
+        for (std::uint32_t i = 0; i < array.count; ++i) {
+            ok = transfer(element(*target, i), element(*source, i), array.target, how, out) && ok;
+        }
+        return ok;
+    }
+    source->expiring = how.move;  // T(T&&) or operator=(T&&) if T has one
+    std::vector<BExprPtr> args;
+    args.push_back(std::move(source));
+    if (!how.assign) {
+        return construct(std::move(target), type, std::move(args), SourceRange{}, out);
+    }
+    auto call = ctx_.expressions->call_method(std::move(target), "operator=", std::move(args), SourceRange{});
+    if (!call) {
+        return false;
+    }
+    out.push_back(stmt(SourceRange{}, BExprStmt{std::move(*call)}));
+    return true;
+}
+
+bool InitializerBinder::copy_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out) {
     TypeTable& types = ctx_.types;
     auto self = ctx_.expressions->this_object(SourceRange{});
     if (!self) {
@@ -1021,62 +1056,32 @@ bool InitializerBinder::copy_members(std::uint32_t record, BExprPtr other, std::
         if (bi.trivial_copy) {
             out.push_back(stmt(SourceRange{}, BCopy{std::move(target), std::move(source), bi.nv_size}));
         } else {
+            source->expiring = move;
             std::vector<BExprPtr> args;
             args.push_back(std::move(source));
             ok = construct_base(std::move(target), base.record, std::move(args), SourceRange{}, out) && ok;
         }
     }
     for (const FieldInfo& field : info.fields) {
-        auto target = field_of(*self, field);
-        auto source = field_of(*other, field);
-        if (types.is_record(field.type) && !types.record(field.type).trivial_copy) {
-            std::vector<BExprPtr> args;
-            args.push_back(std::move(source));
-            ok = construct(std::move(target), field.type, std::move(args), SourceRange{}, out) && ok;
-        } else if (types.is_array(field.type) && types.is_record(types.info(field.type).target) &&
-                   !types.record(types.info(field.type).target).trivial_copy) {
-            const TypeInfo array = types.info(field.type);
-            for (std::uint32_t i = 0; i < array.count; ++i) {
-                std::vector<BExprPtr> args;
-                args.push_back(element(*source, i));
-                ok = construct(element(*target, i), array.target, std::move(args), SourceRange{}, out) && ok;
-            }
-        } else {
-            out.push_back(stmt(SourceRange{}, BCopy{std::move(target), std::move(source), types.cells(field.type)}));
-        }
+        ok = transfer(field_of(*self, field), field_of(*other, field), field.type, {false, move}, out) && ok;
     }
     return ok;
 }
 
-bool InitializerBinder::assign_members(std::uint32_t record, BExprPtr other, std::vector<BStmt>& out) {
-    TypeTable& types = ctx_.types;
+bool InitializerBinder::assign_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out) {
     auto self = ctx_.expressions->this_object(SourceRange{});
     if (!self) {
         return false;
     }
-    auto assign = [&](BExprPtr target, BExprPtr source, TypeRef type) {
-        if (types.is_record(type) && !types.record(type).trivial_assign) {
-            std::vector<BExprPtr> args;
-            args.push_back(std::move(source));
-            auto call = ctx_.expressions->call_method(std::move(target), "operator=", std::move(args), SourceRange{});
-            if (!call) {
-                return false;
-            }
-            out.push_back(stmt(SourceRange{}, BExprStmt{std::move(*call)}));
-            return true;
-        }
-        out.push_back(stmt(SourceRange{}, BCopy{std::move(target), std::move(source), types.cells(type)}));
-        return true;
-    };
-    const RecordInfo info = types.record_at(record);
+    const RecordInfo info = ctx_.types.record_at(record);
     bool ok = true;
     for (const BaseInfo& base : info.bases) {
         if (!base.is_virtual) {
-            ok = assign(base_of(*self, base), base_of(*other, base), base.type) && ok;
+            ok = transfer(base_of(*self, base), base_of(*other, base), base.type, {true, move}, out) && ok;
         }
     }
     for (const FieldInfo& field : info.fields) {
-        ok = assign(field_of(*self, field), field_of(*other, field), field.type) && ok;
+        ok = transfer(field_of(*self, field), field_of(*other, field), field.type, {true, move}, out) && ok;
     }
     return ok;
 }
