@@ -11,6 +11,7 @@
 #include <cppi/SourceLocation.hpp>
 
 #include <algorithm>
+#include <cstdint>
 #include <map>
 #include <string>
 #include <string_view>
@@ -57,6 +58,10 @@ public:
         }
     }
 
+    /// Functions that only a `friend` declaration names so far, by name: a call finds them only
+    /// through its arguments, until the namespace declares them too.
+    [[nodiscard]] std::map<std::string, std::vector<std::uint32_t>, std::less<>>& hidden() noexcept { return hidden_; }
+
 private:
     /// See kind().
     Kind kind_;
@@ -66,6 +71,8 @@ private:
     std::map<std::string, Symbol, std::less<>> symbols_;
     /// See usings().
     std::vector<Scope*> usings_;
+    /// See hidden().
+    std::map<std::string, std::vector<std::uint32_t>, std::less<>> hidden_;
 };
 
 }  // namespace cppi::sema

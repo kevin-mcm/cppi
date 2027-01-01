@@ -1085,6 +1085,28 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
     if (symbol == nullptr) {
         symbol = ctx_.symbols.lookup(c.callee);
     }
+    // What the classes of the arguments bring; the library only leaves `swap` open to them.
+    const auto associated = [&](const std::vector<BExprPtr>& args) {
+        std::vector<Callee> found;
+        if (qualified == nullptr && (ctx_.library_depth == 0 || c.callee == "swap")) {
+            std::vector<const BExpr*> operands;
+            for (const auto& arg : args) {
+                operands.push_back(arg.get());
+            }
+            add_associated(c.callee, operands, range, found);
+        }
+        return found;
+    };
+    if (symbol == nullptr && ctx_.symbols.names_function(c.callee)) {
+        auto args = bind_args();
+        if (!args) {
+            return nullptr;
+        }
+        const std::vector<Callee> found = associated(*args);
+        if (!found.empty()) {
+            return call_candidates(c.callee, found, std::move(*args), range, c.callee_range, nullptr, false);
+        }
+    }
     if (symbol == nullptr) {
         auto names = ctx_.symbols.visible_names([](const Symbol& s) { return s.kind == SymbolKind::Functions; });
         if (ctx_.fn != nullptr && ctx_.fn->record) {
@@ -1107,21 +1129,17 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
             if (!args) {
                 return nullptr;
             }
-            if (symbol->templates.empty() || ctx_.templates == nullptr) {
-                return call_candidates(c.callee, symbol->functions, std::move(*args), range, c.callee_range, nullptr,
-                                       false);
-            }
-            if (!c.template_args.empty()) {
-                return ctx_.templates->call(c, std::move(*args), range);  // `f<int>(x)`: only the templates
-            }
             // Ordinary functions and the instances of the templates that share their name.
             std::vector<const BExpr*> operands;
             for (const auto& arg : *args) {
                 operands.push_back(arg.get());
             }
-            std::vector<Callee> candidates = symbol->functions;
-            for (const Callee& instance : ctx_.templates->function_candidates(*symbol, operands, range)) {
-                candidates.push_back(instance);
+            std::vector<Callee> candidates;
+            add_functions(symbol, operands, range, candidates);
+            for (const Callee& found : associated(*args)) {
+                if (std::ranges::find(candidates, found) == candidates.end()) {
+                    candidates.push_back(found);
+                }
             }
             return call_candidates(c.callee, candidates, std::move(*args), range, c.callee_range, nullptr, false);
         }
@@ -1153,6 +1171,18 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
             auto args = bind_args();
             if (!args || ctx_.templates == nullptr) {
                 return nullptr;
+            }
+            if (ctx_.templates->function_templates_only(*symbol)) {
+                std::vector<Callee> candidates = associated(*args);
+                if (!candidates.empty()) {
+                    std::vector<const BExpr*> operands;
+                    for (const auto& arg : *args) {
+                        operands.push_back(arg.get());
+                    }
+                    add_functions(symbol, operands, range, candidates);
+                    return call_candidates(c.callee, candidates, std::move(*args), range, c.callee_range, nullptr,
+                                           false);
+                }
             }
             return ctx_.templates->call(c, std::move(*args), range);
         }
@@ -1625,8 +1655,77 @@ BExprPtr ExpressionBinder::list_temporary(TypeRef type, const ast::InitList& lis
 // Operators
 // =============================================================================
 
-std::vector<Callee> ExpressionBinder::free_operators(std::string_view name, const BExpr& lhs, const BExpr* rhs) {
-    TypeTable& types = ctx_.types;
+void ExpressionBinder::add_functions(const Symbol* symbol, const std::vector<const BExpr*>& args, SourceRange range,
+                                     std::vector<Callee>& out) {
+    if (symbol == nullptr || (symbol->kind != SymbolKind::Functions && symbol->kind != SymbolKind::Template)) {
+        return;
+    }
+    const auto add = [&](const std::vector<Callee>& found) {
+        for (const Callee& c : found) {
+            if (std::ranges::find(out, c) == out.end()) {
+                out.push_back(c);
+            }
+        }
+    };
+    add(symbol->functions);
+    if (!symbol->templates.empty() && ctx_.templates != nullptr) {
+        add(ctx_.templates->function_candidates(*symbol, args, range));
+    }
+}
+
+void ExpressionBinder::add_associated(const std::string& name, const std::vector<const BExpr*>& args, SourceRange range,
+                                      std::vector<Callee>& out) {
+    const TypeTable& types = ctx_.types;
+    std::vector<std::uint32_t> classes;
+    std::vector<Scope*> spaces;
+    const auto add_space = [&](Scope* space) {
+        if (space != nullptr && std::ranges::find(spaces, space) == spaces.end()) {
+            spaces.push_back(space);
+        }
+    };
+    // The class, the one it is a member of, its bases and its template arguments.
+    const auto visit = [&](const auto& self, TypeRef type) -> void {
+        while (types.is_pointer(type) || types.is_reference(type) || types.is_array(type)) {
+            type = types.info(type).target;
+        }
+        if (types.is_enum(type)) {
+            add_space(types.enum_info(type).home);
+        }
+        if (!types.is_record(type) || std::ranges::find(classes, types.info(type).decl) != classes.end()) {
+            return;
+        }
+        classes.push_back(types.info(type).decl);
+        const RecordInfo& info = types.record(type);
+        add_space(info.home);
+        for (const BaseInfo& base : info.bases) {
+            self(self, base.type);
+        }
+        if (info.outer) {
+            self(self, types.record_type(*info.outer));
+        }
+        if (const auto origin = ctx_.templates->origin(type)) {
+            for (const TypeRef arg : origin->second) {
+                self(self, arg);
+            }
+        }
+    };
+    for (const BExpr* const arg : args) {
+        visit(visit, arg->type);
+    }
+    for (Scope* const space : spaces) {
+        add_functions(space->find(name), args, range, out);
+    }
+    for (const std::uint32_t record : classes) {
+        for (const std::uint32_t id : types.record_at(record).friends) {
+            const Callee callee{false, id};
+            if (ctx_.functions[id].name == name && std::ranges::find(out, callee) == out.end()) {
+                out.push_back(callee);
+            }
+        }
+    }
+}
+
+std::vector<Callee> ExpressionBinder::free_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs) {
     std::vector<Callee> out;
     // Operator templates are deduced from the operands, at the whole expression.
     std::vector<const BExpr*> operands{&lhs};
@@ -1635,31 +1734,8 @@ std::vector<Callee> ExpressionBinder::free_operators(std::string_view name, cons
         operands.push_back(rhs);
         range.end = rhs->range.end;
     }
-    auto add_unique = [&](const Callee& c) {
-        if (std::find(out.begin(), out.end(), c) == out.end()) {
-            out.push_back(c);
-        }
-    };
-    auto add = [&](const Symbol* s) {
-        if (s == nullptr || (s->kind != SymbolKind::Functions && s->kind != SymbolKind::Template)) {
-            return;
-        }
-        for (const Callee& c : s->functions) {
-            add_unique(c);
-        }
-        if (!s->templates.empty() && ctx_.templates != nullptr) {
-            for (const Callee& c : ctx_.templates->function_candidates(*s, operands, range)) {
-                add_unique(c);
-            }
-        }
-    };
-    add(ctx_.symbols.lookup(name));
-    // Argument-dependent lookup: operators declared next to the operands' classes.
-    for (const BExpr* operand : {&lhs, rhs}) {
-        if (operand != nullptr && types.is_record(operand->type) && types.record(operand->type).home != nullptr) {
-            add(types.record(operand->type).home->find(name));
-        }
-    }
+    add_functions(ctx_.symbols.lookup(name), operands, range, out);
+    add_associated(name, operands, range, out);
     return out;
 }
 
@@ -1701,14 +1777,14 @@ ExpressionBinder::MemberOperators ExpressionBinder::member_operators(const std::
     return out;
 }
 
-bool ExpressionBinder::has_operator(std::string_view name, const BExpr& lhs, const BExpr* rhs) {
+bool ExpressionBinder::has_operator(const std::string& name, const BExpr& lhs, const BExpr* rhs) {
     const TypeTable& types = ctx_.types;
     const bool lhs_record = types.is_record(lhs.type);
     const bool rhs_record = rhs != nullptr && types.is_record(rhs->type);
     if (!lhs_record && !rhs_record) {
         return false;
     }
-    if (member_operators(std::string(name), lhs, rhs).found) {
+    if (member_operators(name, lhs, rhs).found) {
         return true;
     }
     // Only an operator that takes these operands counts: std::string's

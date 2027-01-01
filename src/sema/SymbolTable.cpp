@@ -150,6 +150,15 @@ Symbol* SymbolTable::lookup_qualified(const std::vector<std::string>& scope, std
     return found == nullptr ? nullptr : find_in(*found, name);
 }
 
+bool SymbolTable::names_function(std::string_view name) {
+    const auto names = [&](Scope& scope) {
+        const Symbol* const symbol = scope.find(name);
+        return scope.hidden().contains(name) ||
+               (symbol != nullptr && (symbol->kind == SymbolKind::Functions || symbol->kind == SymbolKind::Template));
+    };
+    return names(global()) || std::ranges::any_of(namespaces_, names);
+}
+
 Symbol* SymbolTable::lookup_inside(Scope& start, std::span<const std::string> scope, std::string_view name) {
     Scope* const found = find_inside(&start, scope);
     return found == nullptr ? nullptr : find_in(*found, name);

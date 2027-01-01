@@ -155,8 +155,10 @@ public:
         nullptr;
 
     /// The function of class `record` that `decl`, written outside it, defines (its body is still to be
-    /// bound); nullopt after reporting that there is none, or that it is defined already.
-    std::optional<std::uint32_t> find_declared(std::uint32_t record, const ast::FunctionDecl& decl);
+    /// bound); nullopt after reporting that there is none, or that it is defined already. `defining`:
+    /// false if `decl` only names it (`friend int Barn::count(const Cow& c);`).
+    std::optional<std::uint32_t> find_declared(std::uint32_t record, const ast::FunctionDecl& decl,
+                                               bool defining = true);
     /// `Engine::~Engine() = default;`, for the member function `id`. True if that is a copy or a move,
     /// which are not bound like the others.
     bool define_default(std::uint32_t id);
@@ -181,6 +183,20 @@ private:
     [[nodiscard]] std::optional<Signature> resolve_signature(const ast::FunctionDecl& decl, bool constructor_like,
                                                              bool deduced_return = false,
                                                              std::optional<std::uint32_t> outside_of = std::nullopt);
+    /// Declares `decl` in the current namespace, and defines it if it has a body. `known`: it has to be
+    /// declared there already (`void farm::grow() { ... }`).
+    void declare_function(const ast::FunctionDecl& decl, bool known);
+    /// The function `name` of the namespace `scope` with the parameters `params`, if it is declared:
+    /// also one that only a friend declaration names.
+    [[nodiscard]] std::optional<std::uint32_t> find_function(Scope& scope, const std::string& name,
+                                                             const std::vector<ParamInfo>& params) const;
+    /// Is one of the functions of `symbol` the host's, with the parameters `params`?
+    [[nodiscard]] bool takes_host_function(const Symbol& symbol, const std::vector<ParamInfo>& params) const;
+    /// Another declaration of the function `id`. False after reporting that it does not match, or that
+    /// both define it.
+    bool declare_again(std::uint32_t id, const ast::FunctionDecl& decl, const Signature& sig);
+    /// A new function that is not a member of a class.
+    std::uint32_t new_function(const ast::FunctionDecl& decl, const Signature& sig);
     /// True if both parameter lists have the same types (overloads vs.
     /// redeclarations).
     [[nodiscard]] bool same_params(const std::vector<ParamInfo>& a, const std::vector<ParamInfo>& b) const;
@@ -236,6 +252,12 @@ private:
     void bind_fields(std::uint32_t record, const ast::RecordDef& def, std::vector<BStmt>* out, Bodies& bodies);
     /// Binds a type declared inside `record`.
     void bind_member_type(std::uint32_t record, const ast::MemberType& type, std::vector<BStmt>* out, Bodies& bodies);
+    /// Declares the friends of `record`; the functions defined in the class are added to `bodies`.
+    void declare_friends(std::uint32_t record, const ast::RecordDef& def, Bodies& bodies);
+    /// `friend class Barn;`, `friend Barn;`.
+    void befriend_class(std::uint32_t record, const ast::FriendDecl& decl);
+    /// `friend int peek(const Cow& c);`.
+    void befriend_function(std::uint32_t record, const ast::FunctionDecl& decl, SourceRange range, Bodies& bodies);
     /// Declares the member functions of `record`; the ones to define are added to `bodies`.
     void declare_methods(std::uint32_t record, const ast::RecordDef& def, Bodies& bodies);
     /// Finds the virtual functions of `record`: declared so, or because they override one of a base.

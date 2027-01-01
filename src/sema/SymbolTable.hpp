@@ -96,6 +96,8 @@ public:
     [[nodiscard]] Symbol* lookup_qualified(const std::vector<std::string>& scope, std::string_view name);
     /// `name` in the namespace or class that `scope` names inside `start`.
     [[nodiscard]] Symbol* lookup_inside(Scope& start, std::span<const std::string> scope, std::string_view name);
+    /// Does some namespace have functions called `name`, friends included?
+    [[nodiscard]] bool names_function(std::string_view name);
     /// The namespace or class named by `scope`, or nullptr.
     [[nodiscard]] Scope* find_namespace(const std::vector<std::string>& scope);
 

@@ -67,6 +67,13 @@ private:
     [[nodiscard]] std::optional<ast::Stmt> convert_function_definition(TSNode node) const;
     /// `template <...>` around a function, class, alias or concept.
     [[nodiscard]] std::optional<ast::Stmt> convert_template(TSNode node) const;
+    /// `template <class T> requires C<T>`, with nothing inside yet.
+    [[nodiscard]] std::optional<ast::TemplateDecl> convert_template_head(TSNode node) const;
+    /// See ast::TemplateDecl::signature. `function`: its declaration, inside `node`.
+    [[nodiscard]] std::string signature_of(TSNode node, TSNode function,
+                                           const std::vector<ast::TemplateParam>& params) const;
+    /// `friend class Barn;`, `template <class T> friend void show(const T& t);`.
+    [[nodiscard]] std::optional<ast::FriendDecl> convert_friend(TSNode node) const;
     /// What a requires-clause asks for, as an expression.
     [[nodiscard]] ast::Expr convert_clause(TSNode clause) const;
     /// A constraint (`C<T> && D<T>`, `requires ...`) as an expression.

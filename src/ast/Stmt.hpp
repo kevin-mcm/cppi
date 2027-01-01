@@ -193,6 +193,18 @@ struct MemberType {
     std::size_t fields_before = 0;
 };
 
+/// `friend class Barn;`, `friend int peek(const Cow& c);`: who else can use what is private in a class.
+struct FriendDecl {
+    /// A class: `friend class Barn;`, `friend Barn;`, `friend T;`.
+    std::optional<TypeSpec> type;
+    /// `friend class Barn;`: it also declares the class.
+    bool declares_class = false;
+    /// Otherwise a FunctionDef, maybe with its body, or the TemplateDecl of a function or of a class.
+    StmtPtr declaration;
+    /// The whole declaration.
+    SourceRange range;
+};
+
 /// A `struct` or `class` definition (or forward declaration).
 struct RecordDef {
     bool is_class = false;  ///< `class` (private by default) vs `struct`
@@ -212,6 +224,8 @@ struct RecordDef {
     std::vector<FunctionDecl> methods;
     /// Member function templates.
     std::vector<MethodTemplate> method_templates;
+    /// Its friends.
+    std::vector<FriendDecl> friends;
     bool has_body = true;  ///< false for `struct P;`
     /// `final` given.
     bool is_final = false;
@@ -245,6 +259,9 @@ struct TemplateDecl {
     /// The function or class being templated.
     StmtPtr inner;
     ExprPtr requires_clause;  ///< `template <class T> requires C<T>`
+    /// A function template: what two declarations of the same one have in common, written in one way
+    /// (the template's parameters are #0, #1..., the function's have no name).
+    std::string signature;
 };
 
 // --- Statements ---------------------------------------------------------------------

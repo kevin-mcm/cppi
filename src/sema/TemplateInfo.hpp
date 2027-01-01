@@ -49,9 +49,19 @@ struct TemplateInfo {
     std::vector<const ast::Expr*> requirements;                             ///< requires-clauses
     /// Class templates: their members defined outside (`template <class T> T Box<T>::get() { ... }`).
     std::vector<const ast::TemplateDecl*> outside;
-    std::optional<std::uint32_t> member_of;                   ///< a class template declared in a class: the class
-    bool library = false;                                     ///< declared by the standard library prelude
-    std::vector<Scope*> home;                                 ///< scopes visible where it was declared
+    std::optional<std::uint32_t> member_of;  ///< a class template declared in a class: the class
+    bool library = false;                    ///< declared by the standard library prelude
+    std::vector<Scope*> home;                ///< scopes visible where it was declared
+    /// Function templates: see ast::TemplateDecl::signature.
+    std::string signature;
+    /// A function template declared before its definition: the definition...
+    const ast::FunctionDecl* definition = nullptr;
+    std::vector<std::string> definition_params;  ///< ...as it calls the parameters...
+    std::vector<Scope*> definition_home;         ///< ...and what is visible there
+    /// The classes that name it as a friend: so are all its instances.
+    std::vector<std::uint32_t> friend_of;
+    /// `friend class Box<int>;`: the instances, which may not exist yet, that a class names as friends.
+    std::vector<std::pair<std::vector<TypeRef>, std::uint32_t>> friend_instances;
     std::map<std::vector<TypeRef>, std::uint32_t> functions;  ///< instance args -> function id
     std::map<std::vector<TypeRef>, TypeRef> classes;          ///< instance args -> record type
 };

@@ -65,6 +65,7 @@ constexpr Entry kTable[] = {
 
     {"class_specifier", Feature::Classes},
     {"access_specifier", Feature::Classes},
+    {"friend_declaration", Feature::Friends},
     {"this", Feature::Classes},
 
     {"base_class_clause", Feature::Inheritance},

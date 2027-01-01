@@ -15,6 +15,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <vector>
 
@@ -48,9 +49,10 @@ public:
     /// Every field and method name reachable from `record` (suggestions).
     [[nodiscard]] std::vector<std::string> names(std::uint32_t record) const;
 
-    /// Can code inside `context` (a member function of that record, or none)
-    /// use a member of `owner` with `access`?
-    [[nodiscard]] bool accessible(ast::Access access, std::uint32_t owner, std::optional<std::uint32_t> context) const;
+    /// Can code inside `context` (a member function of that record, or none) that the
+    /// classes `friend_of` name as a friend use a member of `owner` with `access`?
+    [[nodiscard]] bool accessible(ast::Access access, std::uint32_t owner, std::optional<std::uint32_t> context,
+                                  std::span<const std::uint32_t> friend_of = {}) const;
 
 private:
     /// Appends to `found` the declarations of `name` visible from `record`,

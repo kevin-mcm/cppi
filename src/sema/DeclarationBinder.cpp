@@ -576,7 +576,8 @@ std::optional<TypeRef> DeclarationBinder::bind_lambda(const ast::LambdaExpr& lam
     info.name = "lambda at " + std::to_string(range.begin.line) + ":" + std::to_string(range.begin.column);
     info.range = range;
     info.home = &ctx_.symbols.enclosing_namespace();
-    info.enclosing = ctx_.fn->record;
+    info.enclosing = ctx_.class_around();
+    info.friend_of = ctx_.functions[ctx_.fn->function].friend_of;
     const TypeRef type = types.add_record(std::move(info));
     const std::uint32_t record = types.info(type).decl;
     for (const Capture& c : captures) {
@@ -770,10 +771,21 @@ std::optional<DeclarationBinder::Signature> DeclarationBinder::resolve_signature
 }
 
 void DeclarationBinder::bind_function(const ast::FunctionDecl& decl, SourceRange range) {
-    if (!decl.scope.empty()) {
+    if (decl.scope.empty()) {
+        declare_function(decl, false);
+        return;
+    }
+    Scope* const space = decl.scope_class ? nullptr : ctx_.symbols.find_namespace(decl.scope);
+    if (space == nullptr || space->kind() == Scope::Kind::Class) {
         define_out_of_class(decl, range);
         return;
     }
+    ctx_.symbols.enter_scope(space);  // `void farm::grow() { ... }`
+    declare_function(decl, true);
+    ctx_.symbols.leave_namespace();
+}
+
+void DeclarationBinder::declare_function(const ast::FunctionDecl& decl, bool known) {
     const std::string& name = decl.declarator.name;
     if (decl.is_virtual || decl.is_const || decl.is_override || decl.is_pure || decl.is_constructor) {
         ctx_.report(DiagnosticFactory::declaration_not_allowed(
@@ -781,14 +793,14 @@ void DeclarationBinder::bind_function(const ast::FunctionDecl& decl, SourceRange
             decl.is_constructor ? "function without a return type" : "member specifier outside a class"));
         return;
     }
-    auto sig = resolve_signature(decl, false);
-    Scope& global = ctx_.symbols.current();
-    Symbol* existing = global.find(name);
+    const auto sig = resolve_signature(decl, false);
+    Scope& scope = ctx_.symbols.current();
+    Symbol* existing = scope.find(name);
     if (!sig) {
         if (existing == nullptr) {
             Symbol p;
             p.kind = SymbolKind::Poisoned;
-            global.add(name, p);
+            scope.add(name, p);
         }
         return;
     }
@@ -804,64 +816,33 @@ void DeclarationBinder::bind_function(const ast::FunctionDecl& decl, SourceRange
         }
         return;
     }
-    std::optional<std::uint32_t> id;
-    if (existing != nullptr) {
-        for (const Callee& c : existing->functions) {
-            if (c.host) {
-                if (same_params(sig->params, [&] {
-                        std::vector<ParamInfo> host_params;
-                        for (const TypeRef t : ctx_.overloads->param_types(c)) {
-                            ParamInfo p;
-                            p.type = t;
-                            host_params.push_back(p);
-                        }
-                        return host_params;
-                    }())) {
-                    ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, name));
-                    return;
-                }
-                continue;
-            }
-            FunctionInfo& other = ctx_.functions[c.id];
-            if (!same_params(other.params, sig->params)) {
-                continue;
-            }
-            if (other.return_type != sig->return_type || (other.defined && decl.body)) {
-                ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, name));
-                return;
-            }
-            id = c.id;
-            // A definition may name parameters the prototype left unnamed;
-            // default arguments come from the first declaration.
-            for (std::size_t i = 0; i < other.params.size(); ++i) {
-                other.params[i].name = sig->params[i].name;
-                if (other.params[i].default_value == nullptr) {
-                    other.params[i].default_value = sig->params[i].default_value;
-                    other.params[i].default_home = sig->params[i].default_home;
-                }
-            }
-        }
+    if (existing != nullptr && takes_host_function(*existing, sig->params)) {
+        ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, name));
+        return;
     }
-    if (!id) {
-        FunctionInfo info;
-        info.name = name;
-        info.display = name;
-        info.return_type = sig->return_type;
-        info.params = std::move(sig->params);
-        info.range = decl.declarator.range;
-        info.decl = &decl;
-        info.is_constexpr = decl.return_type.is_constexpr;
-        info.is_consteval =
-            decl.return_type.is_consteval && ctx_.features.allow(Feature::Consteval, decl.return_type.range);
-        id = add_function(std::move(info));
-        if (existing == nullptr) {
-            Symbol f;
-            f.kind = SymbolKind::Functions;
-            f.range = decl.declarator.range;
-            global.add(name, f);
-            existing = global.find(name);
+    auto id = find_function(scope, name, sig->params);
+    if (id) {
+        if (!declare_again(*id, decl, *sig)) {
+            return;
         }
-        existing->functions.push_back(Callee{false, *id});
+        if (const auto hidden = scope.hidden().find(name); hidden != scope.hidden().end()) {
+            std::erase(hidden->second, *id);  // a friend that the namespace declares too: any call finds it now
+        }
+    } else if (known) {
+        ctx_.report(DiagnosticFactory::no_member(decl.declarator.range, decl.scope.back(), name, std::nullopt));
+        return;
+    } else {
+        id = new_function(decl, *sig);
+    }
+    if (existing == nullptr) {
+        Symbol f;
+        f.kind = SymbolKind::Functions;
+        f.range = decl.declarator.range;
+        scope.add(name, f);
+        existing = scope.find(name);
+    }
+    if (const Callee callee{false, *id}; std::ranges::find(existing->functions, callee) == existing->functions.end()) {
+        existing->functions.push_back(callee);
     }
     if (name == "main") {
         if (!ctx_.functions[*id].params.empty()) {
@@ -872,6 +853,159 @@ void DeclarationBinder::bind_function(const ast::FunctionDecl& decl, SourceRange
     }
     if (decl.body) {
         define_body(*id, &decl);
+    }
+}
+
+bool DeclarationBinder::takes_host_function(const Symbol& symbol, const std::vector<ParamInfo>& params) const {
+    return std::ranges::any_of(symbol.functions, [&](const Callee& c) {
+        if (!c.host) {
+            return false;
+        }
+        std::vector<ParamInfo> host;
+        for (const TypeRef type : ctx_.overloads->param_types(c)) {
+            host.emplace_back().type = type;
+        }
+        return same_params(params, host);
+    });
+}
+
+std::optional<std::uint32_t> DeclarationBinder::find_function(Scope& scope, const std::string& name,
+                                                              const std::vector<ParamInfo>& params) const {
+    std::vector<std::uint32_t> declared;
+    if (const Symbol* const symbol = scope.find(name); symbol != nullptr && symbol->kind == SymbolKind::Functions) {
+        for (const Callee& c : symbol->functions) {
+            if (!c.host && !c.intrinsic) {
+                declared.push_back(c.id);
+            }
+        }
+    }
+    if (const auto hidden = scope.hidden().find(name); hidden != scope.hidden().end()) {
+        declared.insert(declared.end(), hidden->second.begin(), hidden->second.end());
+    }
+    for (const std::uint32_t id : declared) {
+        if (same_params(ctx_.functions[id].params, params)) {
+            return id;
+        }
+    }
+    return std::nullopt;
+}
+
+bool DeclarationBinder::declare_again(std::uint32_t id, const ast::FunctionDecl& decl, const Signature& sig) {
+    FunctionInfo& known = ctx_.functions[id];
+    const bool defined = known.defined || (known.decl != nullptr && known.decl->body);
+    if (known.return_type != sig.return_type || (defined && decl.body)) {
+        ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, decl.declarator.name));
+        return false;
+    }
+    // A definition may name parameters the prototype left unnamed;
+    // default arguments come from the first declaration.
+    for (std::size_t i = 0; i < known.params.size(); ++i) {
+        if (!defined) {
+            known.params[i].name = sig.params[i].name;
+        }
+        if (known.params[i].default_value == nullptr) {
+            known.params[i].default_value = sig.params[i].default_value;
+            known.params[i].default_home = sig.params[i].default_home;
+        }
+    }
+    return true;
+}
+
+std::uint32_t DeclarationBinder::new_function(const ast::FunctionDecl& decl, const Signature& sig) {
+    FunctionInfo info;
+    info.name = decl.declarator.name;
+    info.display = decl.declarator.name;
+    info.return_type = sig.return_type;
+    info.params = sig.params;
+    info.range = decl.declarator.range;
+    info.decl = &decl;
+    info.is_constexpr = decl.return_type.is_constexpr;
+    info.is_consteval =
+        decl.return_type.is_consteval && ctx_.features.allow(Feature::Consteval, decl.return_type.range);
+    return add_function(std::move(info));
+}
+
+// =============================================================================
+// Friends
+// =============================================================================
+
+void DeclarationBinder::declare_friends(std::uint32_t record, const ast::RecordDef& def, Bodies& bodies) {
+    for (const ast::FriendDecl& f : def.friends) {
+        if (f.type) {
+            befriend_class(record, f);
+        } else if (const auto* const fn = std::get_if<ast::FunctionDef>(&f.declaration->node)) {
+            befriend_function(record, fn->decl, f.range, bodies);
+        } else if (const auto* const t = std::get_if<ast::TemplateDecl>(&f.declaration->node)) {
+            ctx_.templates->befriend(record, *t, f.range);
+        }
+    }
+}
+
+void DeclarationBinder::befriend_class(std::uint32_t record, const ast::FriendDecl& decl) {
+    TypeTable& types = ctx_.types;
+    const ast::TypeSpec& spec = *decl.type;
+    if (!spec.template_args.empty()) {
+        ctx_.templates->befriend_instance(record, spec);  // it may not exist yet
+        return;
+    }
+    if (decl.declares_class && spec.scope.empty() && ctx_.symbols.lookup(spec.name) == nullptr) {
+        // `friend class Barn;`: a class of the namespace, defined later.
+        ast::RecordDef barn;
+        barn.name = spec.name;
+        barn.name_range = spec.range;
+        barn.has_body = false;
+        ctx_.symbols.enter_scope(&ctx_.symbols.enclosing_namespace());
+        if (const auto declared = declare_record(barn, nullptr)) {
+            types.record_at(*declared).enclosing.reset();
+            types.record_at(*declared).friend_of.push_back(record);
+        }
+        ctx_.symbols.leave_namespace();
+        return;
+    }
+    const auto resolved = ctx_.type_resolver->resolve(spec, ast::Declarator{});
+    if (resolved && types.is_record(resolved->type)) {  // `friend T;` says nothing if T is an int
+        types.record_at(types.info(resolved->type).decl).friend_of.push_back(record);
+    }
+}
+
+void DeclarationBinder::befriend_function(std::uint32_t record, const ast::FunctionDecl& decl, SourceRange range,
+                                          Bodies& bodies) {
+    const std::string& name = decl.declarator.name;
+    std::optional<std::uint32_t> id;
+    if (!decl.scope.empty()) {  // `friend int Barn::count(const Cow& c);`, `friend int farm::count(const Cow& c);`
+        Scope* const space = decl.scope_class ? nullptr : ctx_.symbols.find_namespace(decl.scope);
+        if (space == nullptr || space->kind() == Scope::Kind::Class) {
+            const auto owner = ctx_.type_resolver->find_class(decl.scope, decl.scope_class.get(), range);
+            id = owner ? find_declared(*owner, decl, false) : std::nullopt;
+        } else if (const auto sig = resolve_signature(decl, false)) {
+            id = find_function(*space, name, sig->params);
+            if (!id) {
+                ctx_.report(DiagnosticFactory::no_member(decl.declarator.range, decl.scope.back(), name, std::nullopt));
+            }
+        }
+        if (id) {
+            ctx_.functions[*id].friend_of.push_back(record);
+        }
+        return;
+    }
+    const auto sig = resolve_signature(decl, false);
+    if (!sig) {
+        return;
+    }
+    Scope& space = ctx_.symbols.enclosing_namespace();
+    id = find_function(space, name, sig->params);
+    if (!id) {
+        id = new_function(decl, *sig);
+        space.hidden()[name].push_back(*id);
+    } else if (!declare_again(*id, decl, *sig)) {
+        return;
+    }
+    ctx_.functions[*id].friend_of.push_back(record);
+    ctx_.types.record_at(record).friends.push_back(*id);
+    if (decl.body) {
+        ctx_.functions[*id].decl = &decl;
+        ctx_.functions[*id].written_in = record;
+        bodies.emplace_back(*id, &decl);
     }
 }
 
@@ -982,7 +1116,8 @@ bool DeclarationBinder::define_default(std::uint32_t id) {
     return true;
 }
 
-std::optional<std::uint32_t> DeclarationBinder::find_declared(std::uint32_t record, const ast::FunctionDecl& decl) {
+std::optional<std::uint32_t> DeclarationBinder::find_declared(std::uint32_t record, const ast::FunctionDecl& decl,
+                                                              bool defining) {
     const std::string& name = decl.declarator.name;
     const std::string own_name = ctx_.types.record_at(record).own_name;
     const bool ctor = name == own_name;
@@ -1006,6 +1141,9 @@ std::optional<std::uint32_t> DeclarationBinder::find_declared(std::uint32_t reco
         FunctionInfo& fn = ctx_.functions[id];
         if (!same_params(fn.params, sig->params) || fn.is_const != decl.is_const) {
             continue;
+        }
+        if (!defining) {
+            return id;
         }
         if (fn.defined || (fn.decl != nullptr && fn.decl->body)) {
             ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, fn.display));
@@ -1259,7 +1397,8 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
     deduce_next_ = false;
     FunctionContext* previous = ctx_.fn;
     ctx_.fn = &fc;
-    std::optional<ClassNames> names(std::in_place, ctx_, info.record);  // the types that the class names
+    // The names of its class, or of the one that a friend is written in.
+    std::optional<ClassNames> names(std::in_place, ctx_, info.record ? info.record : info.written_in);
     ctx_.symbols.push(Scope::Kind::Function, decl != nullptr ? decl->range.end : info.range.end);
 
     std::vector<ParamSlot> params = bind_parameters(id);
@@ -1546,6 +1685,7 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, std::vector<BStmt
         for (const auto& t : def.method_templates) {
             ctx_.templates->declare_member(record, t);
         }
+        declare_friends(record, def, bodies);
         ctx_.symbols.leave_namespace();
     }
     find_virtual_functions(record);
@@ -1595,7 +1735,8 @@ std::optional<std::uint32_t> DeclarationBinder::declare_record(const ast::Record
             info.outer = member->record;
             info.enclosing = member->record;
         } else if (ctx_.fn != nullptr) {
-            info.enclosing = ctx_.fn->record;
+            info.enclosing = ctx_.class_around();
+            info.friend_of = ctx_.functions[ctx_.fn->function].friend_of;
         }
         const TypeRef type = types.add_record(std::move(info));
         record = types.info(type).decl;
@@ -2309,6 +2450,7 @@ void DeclarationBinder::bind_enum(const ast::EnumDef& def, SourceRange /*range*/
     EnumInfo info;
     info.name = def.name;
     info.scoped = def.scoped;
+    info.home = &ctx_.symbols.enclosing_namespace();
     const TypeRef type = types.add_enum(std::move(info));
     Symbol t;
     t.kind = SymbolKind::Type;

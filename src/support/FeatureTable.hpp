@@ -78,6 +78,7 @@ inline constexpr std::array<FeatureRow, kFeatureCount> kFeatureTable{{
     {Feature::Elifdef, "elifdef", Standard::Cpp23},
     {Feature::UserDefinedLiterals, "user-defined-literals", Standard::Cpp11},
     {Feature::ClassTemplateDeduction, "class-template-deduction", Standard::Cpp17},
+    {Feature::Friends, "friends", Standard::Cpp98},
 }};
 
 /// True if row i describes Feature i, for every row.

@@ -89,6 +89,10 @@ struct RecordInfo {
     /// The class whose private members this one can use too: `outer`, or the one of the member
     /// function that a lambda or a local class is written in ([class.local], [class.access.nest]).
     std::optional<std::uint32_t> enclosing;
+    /// The classes that name it as a friend: its code can use what is private in them.
+    std::vector<std::uint32_t> friend_of;
+    /// The functions that it declares as friends: a call finds them through an argument of this class.
+    std::vector<std::uint32_t> friends;
     /// Declared with `class` (private by default).
     bool is_class = false;
     /// The definition has been seen.

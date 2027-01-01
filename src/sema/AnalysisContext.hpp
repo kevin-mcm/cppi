@@ -129,6 +129,15 @@ public:
     /// True after give_up().
     [[nodiscard]] bool gave_up() const noexcept { return sink.closed(); }
 
+    /// The class whose names and private members the code being bound can use as its own: that of the
+    /// member function, or the one that a friend function is written in.
+    [[nodiscard]] std::optional<std::uint32_t> class_around() const {
+        if (fn == nullptr) {
+            return std::nullopt;
+        }
+        return fn->record ? fn->record : functions[fn->function].written_in;
+    }
+
     /// The player's function whose body is being bound (0: none, the script); inside
     /// the library, the one that uses it.
     [[nodiscard]] std::uint32_t player_function() const {

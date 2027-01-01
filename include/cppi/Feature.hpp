@@ -110,6 +110,7 @@ enum class Feature : std::uint8_t {
     Elifdef,                    ///< C++23: `#elifdef` and `#elifndef`
     UserDefinedLiterals,        ///< C++11: `100ms`, `"text"s` and the `operator""_km` of a program
     ClassTemplateDeduction,     ///< C++17: `std::pair p(1, 2.5);`, a class template without its `<...>`
+    Friends,                    ///< C++98: `friend class Barn;`, `friend int peek(const Cow& c);`
 
     Count  // must stay last
 };

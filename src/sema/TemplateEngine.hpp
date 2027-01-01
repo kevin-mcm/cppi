@@ -36,6 +36,10 @@ public:
     /// Registers `template <...> ...` (a function or class template); `member_of`: inside this class.
     bool declare(const ast::TemplateDecl& decl, SourceRange range,
                  std::optional<std::uint32_t> member_of = std::nullopt);
+    /// `template <class T> friend class Box;`, `template <class T> friend void show(const T& t);` in `record`.
+    void befriend(std::uint32_t record, const ast::TemplateDecl& decl, SourceRange range);
+    /// `friend class Box<int>;` in `record`.
+    void befriend_instance(std::uint32_t record, const ast::TypeSpec& spec);
     /// The call operator of the generic lambda class `record`.
     void declare_generic_lambda(std::uint32_t record, const ast::FunctionDecl& decl, std::size_t autos,
                                 std::vector<Scope*> home, bool is_const, bool deduce_return);
@@ -117,7 +121,17 @@ private:
         std::optional<TypeRef> type;          ///< the class instance, for its members
         std::string library_entry;            ///< its name in notes, if it is the library's ("std::sort<P>")
         std::vector<std::string> names = {};  ///< its names for the parameters, if it was defined outside the class
+        std::vector<Scope*> home = {};        ///< what is visible there, if that is not where the template is declared
     };
+    /// The function template of `symbol` declared with `signature`, if there is one.
+    [[nodiscard]] std::optional<std::uint32_t> find_function(const Symbol* symbol, const std::string& signature) const;
+    /// Another declaration of the function template `id`: its definition, or the same again.
+    bool declare_again(std::uint32_t id, const ast::TemplateDecl& decl, SourceRange range);
+    /// Leaves the body of the instance `function` of the function template `id` for its first use.
+    void defer_instance(std::uint32_t id, const std::vector<TypeRef>& args, std::uint32_t function);
+    /// The instance of a class template that `name<descs...>` names: the template and the arguments written.
+    [[nodiscard]] std::optional<std::pair<std::uint32_t, std::vector<TypeRef>>> named_instance(
+        Symbol* symbol, const std::vector<ast::TypeDesc>& descs, const std::string& name, SourceRange range);
     /// `template <class T> T Box<T>::get() { ... }`, `template <class T> int Box<T>::count = 0;`: the
     /// definition of a member of the class template `owner` names.
     bool define_outside(const ast::TemplateDecl& decl, const ast::TypeSpec& owner, const std::string& member,
@@ -199,10 +213,10 @@ private:
     /// "name<int, double>", for messages.
     [[nodiscard]] std::string display(const TemplateInfo& t, const std::vector<TypeRef>& args) const;
     /// Runs `body` with only the template's home scopes and its parameters visible, under
-    /// other `names` if it has them.
+    /// other `names` if it has them; `home`: other scopes, those of a definition apart.
     template <typename Body>
     auto in_template_scope(const TemplateInfo& t, const std::vector<TypeRef>& args, Body body,
-                           const std::vector<std::string>& names = {});
+                           const std::vector<std::string>& names = {}, const std::vector<Scope*>& home = {});
 
     /// The shared analysis state.
     AnalysisContext& ctx_;

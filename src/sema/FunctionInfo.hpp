@@ -67,6 +67,11 @@ struct FunctionInfo {
     /// Member access.
     ast::Access access = ast::Access::Public;
 
+    /// The classes that name it as a friend: it can use what is private in them.
+    std::vector<std::uint32_t> friend_of;
+    /// A friend defined inside a class: that class, whose names it can use as a member function does.
+    std::optional<std::uint32_t> written_in;
+
     bool library = false;  ///< part of the standard library prelude
     bool deleted = false;  ///< `= delete`, or an implicit member that cannot exist: choosing it is an error
     /// An implicit copy that cannot exist: the first member or base that cannot be copied, if that is why.

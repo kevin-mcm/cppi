@@ -83,7 +83,10 @@ public:
     [[nodiscard]] MemberLookup& members() noexcept { return members_; }
     /// True if the code being bound can use a member of class `owner` declared with `access`.
     [[nodiscard]] bool may_use(ast::Access access, std::uint32_t owner) const {
-        return members_.accessible(access, owner, ctx_.fn != nullptr ? ctx_.fn->record : std::nullopt);
+        if (ctx_.fn == nullptr) {
+            return members_.accessible(access, owner, std::nullopt);
+        }
+        return members_.accessible(access, owner, ctx_.class_around(), ctx_.functions[ctx_.fn->function].friend_of);
     }
 
     /// Whether `name`, alone in the function being bound, is a data member or a member function:
@@ -235,7 +238,7 @@ private:
 
     /// Overloaded operators: is there a user-declared `name` (e.g. "operator+")
     /// for these operand types? Then calls it.
-    [[nodiscard]] bool has_operator(std::string_view name, const BExpr& lhs, const BExpr* rhs);
+    [[nodiscard]] bool has_operator(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// The operators that the class of a left operand has as members.
     struct MemberOperators {
         bool found = false;                          ///< some take that many operands, whatever their types
@@ -244,8 +247,15 @@ private:
     };
     /// The member operators called `name` for these operands (`rhs` is null for a unary one).
     [[nodiscard]] MemberOperators member_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
+    /// Argument-dependent lookup: adds to `out` the functions called `name` of the namespaces that the classes
+    /// of `args` belong to, and the friends of those classes ([basic.lookup.argdep]).
+    void add_associated(const std::string& name, const std::vector<const BExpr*>& args, SourceRange range,
+                        std::vector<Callee>& out);
+    /// Adds to `out` the functions and the instances for `args` of the function templates that `symbol` names.
+    void add_functions(const Symbol* symbol, const std::vector<const BExpr*>& args, SourceRange range,
+                       std::vector<Callee>& out);
     /// Non-member operator functions named `name` that could take these operands.
-    [[nodiscard]] std::vector<Callee> free_operators(std::string_view name, const BExpr& lhs, const BExpr* rhs);
+    [[nodiscard]] std::vector<Callee> free_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// Calls the overloaded operator `name` with one or two operands.
     BExprPtr call_operator(const std::string& name, BExprPtr lhs, BExprPtr rhs, SourceRange range);
 

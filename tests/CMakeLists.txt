@@ -19,6 +19,7 @@ add_executable(
   unit/ModernTest.cpp
   unit/CompletenessTest.cpp
   unit/MemberTypesTest.cpp
+  unit/FriendsTest.cpp
   unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp
   unit/DiagnosticsTest.cpp

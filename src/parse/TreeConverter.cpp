@@ -715,7 +715,7 @@ std::optional<ast::MethodTemplate> TreeConverter::convert_method_template(TSNode
     return t;
 }
 
-std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
+std::optional<ast::TemplateDecl> TreeConverter::convert_template_head(TSNode node) const {
     ast::TemplateDecl t;
     auto params = convert_template_params(node);
     if (!params) {
@@ -727,8 +727,13 @@ std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
             t.requires_clause = std::make_unique<ast::Expr>(convert_clause(child));
         }
     }
+    return t;
+}
+
+std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
+    auto t = convert_template_head(node);
     const auto children = named_children(node);
-    if (children.empty()) {
+    if (!t || children.empty()) {
         return std::nullopt;
     }
     std::vector<ast::Stmt> inner;
@@ -736,8 +741,112 @@ std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
     if (inner.size() != 1) {
         return std::nullopt;
     }
-    t.inner = std::make_unique<ast::Stmt>(std::move(inner.front()));
-    return make_stmt(node, std::move(t));
+    if (std::holds_alternative<ast::FunctionDef>(inner.front().node)) {
+        t->signature = signature_of(node, children.back(), t->params);
+    }
+    t->inner = std::make_unique<ast::Stmt>(std::move(inner.front()));
+    return make_stmt(node, std::move(*t));
+}
+
+std::string TreeConverter::signature_of(TSNode node, TSNode function,
+                                        const std::vector<ast::TemplateParam>& params) const {
+    std::string out;
+    // `named`: inside the declarator of a parameter, whose name does not count.
+    const auto write = [&](const auto& self, TSNode n, bool named) -> void {
+        const std::string_view kind = kind_of(n);
+        if (kind == "comment" || kind == "noexcept" || (named && kind == "identifier")) {
+            return;
+        }
+        if (kind == "type_parameter_declaration" || kind == "optional_type_parameter_declaration") {
+            out += "typename ";
+            return;
+        }
+        const std::uint32_t count = ts_node_child_count(n);
+        if (count == 0) {
+            const std::string_view written = text(n);
+            const auto param = std::ranges::find(params, written, &ast::TemplateParam::name);
+            out += param == params.end() ? std::string(written) : "#" + std::to_string(param - params.begin());
+            out += ' ';
+            return;
+        }
+        for (std::uint32_t i = 0; i < count; ++i) {
+            const TSNode child = ts_node_child(n, i);
+            const char* const name = ts_node_field_name_for_child(n, i);
+            const std::string_view role = name == nullptr ? std::string_view{} : name;
+            if (role == "default_value" || (kind == "optional_parameter_declaration" && kind_of(child) == "=")) {
+                continue;
+            }
+            // A reference has its name as a child without a role.
+            const bool declarator = role == "declarator" || (named && kind == "reference_declarator");
+            self(self, child, declarator);
+        }
+    };
+    write(write, field(node, "parameters"), false);
+    for (const TSNode child : named_children(node)) {
+        if (kind_of(child) == "requires_clause") {
+            write(write, child, false);
+        }
+    }
+    for (const TSNode child : named_children(function)) {  // `const T`, and not `inline` or the body
+        if (kind_of(child) == "type_qualifier" && text(child) == "const") {
+            out += "const ";
+        }
+    }
+    if (has_field(function, "type")) {
+        write(write, field(function, "type"), false);
+    }
+    write(write, field(function, "declarator"), true);
+    return out;
+}
+
+std::optional<ast::FriendDecl> TreeConverter::convert_friend(TSNode node) const {
+    ast::FriendDecl f;
+    f.range = range_of(node);
+    std::optional<ast::TemplateDecl> around;
+    TSNode inside = node;
+    if (kind_of(node) == "template_declaration") {
+        around = convert_template_head(node);
+        if (!around) {
+            return std::nullopt;
+        }
+        inside = named_children(node).back();
+    }
+    const auto children = named_children(inside);
+    if (children.empty()) {
+        return std::nullopt;
+    }
+    const TSNode what = children.back();
+    std::vector<ast::Stmt> declared;
+    if (kind_of(what) == "declaration" || kind_of(what) == "function_definition") {
+        convert_statement(what, declared);
+        if (declared.size() != 1 || std::holds_alternative<ast::Unsupported>(declared.front().node)) {
+            return std::nullopt;
+        }
+        if (around) {
+            around->signature = signature_of(node, what, around->params);
+        }
+    } else {
+        auto type = convert_type_node(what);
+        if (!type) {
+            return std::nullopt;
+        }
+        f.declares_class = has_child_kind(inside, "class") || has_child_kind(inside, "struct");
+        if (!around) {
+            f.type = std::move(type);
+            return f;
+        }
+        ast::RecordDef record;  // `template <class T> friend class Box;`
+        record.name = type->name;
+        record.name_range = type->range;
+        record.has_body = false;
+        declared.push_back(make_stmt(what, std::move(record)));
+    }
+    if (around) {
+        around->inner = std::make_unique<ast::Stmt>(std::move(declared.front()));
+        declared.front() = make_stmt(node, std::move(*around));
+    }
+    f.declaration = std::make_unique<ast::Stmt>(std::move(declared.front()));
+    return f;
 }
 
 std::optional<ast::Stmt> TreeConverter::convert_alias(TSNode node) const {
@@ -1702,6 +1811,24 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             }
             continue;
         }
+        if (kind == "friend_declaration" ||
+            (kind == "template_declaration" && kind_of(named_children(member).back()) == "friend_declaration")) {
+            auto f = convert_friend(member);
+            if (!f) {
+                return std::nullopt;
+            }
+            auto* const fn = f->declaration ? std::get_if<ast::FunctionDef>(&f->declaration->node) : nullptr;
+            if (fn != nullptr && fn->decl.is_defaulted && fn->decl.params.size() == 2) {
+                // `friend bool operator==(const P&, const P&) = default;` is the member with the same parameter.
+                fn->decl.params.erase(fn->decl.params.begin());
+                fn->decl.is_const = true;
+                fn->decl.access = ast::Access::Public;
+                record.methods.push_back(std::move(fn->decl));
+            } else {
+                record.friends.push_back(std::move(*f));
+            }
+            continue;
+        }
         if (kind == "template_declaration") {
             auto t = convert_method_template(member);
             if (!t) {
@@ -1711,7 +1838,7 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             record.method_templates.push_back(std::move(*t));
             continue;
         }
-        return std::nullopt;  // friends, using-declarations...
+        return std::nullopt;  // using-declarations...
     }
     return record;
 }

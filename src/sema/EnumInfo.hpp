@@ -16,11 +16,15 @@
 
 namespace cppi::sema {
 
+/// Forward declaration (see Scope.hpp).
+class Scope;
+
 /// An enumeration and its enumerators.
 struct EnumInfo {
     /// Enum name.
     std::string name;
     bool scoped = false;            ///< enum class (C++11)
+    Scope* home = nullptr;          ///< the namespace it was declared in (argument-dependent lookup)
     std::optional<TypeId> host_id;  ///< set for enums registered by the host
     /// Enumerators (name, value), in declaration order.
     std::vector<std::pair<std::string, std::int64_t>> enumerators;
