@@ -143,7 +143,7 @@ std::size_t MacroExpander::expand(std::span<const PpToken> tokens, std::size_t a
     const std::size_t floor = std::exchange(floor_, contexts_.size());
     Macro* macro = find(tokens[at].text);
     std::size_t after = at;
-    if (!macro->function || call_follows()) {
+    if (macro != nullptr && (!macro->function || call_follows())) {
         open(tokens[at], *macro);
         replace(out, true);
         while (contexts_.size() > floor_) {  // a mistake leaves them open

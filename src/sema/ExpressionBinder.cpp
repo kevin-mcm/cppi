@@ -1485,8 +1485,10 @@ BExprPtr ExpressionBinder::call_value(BExprPtr callee, std::span<const ast::Expr
                                       SourceRange callee_range, bool invoked) {
     const TypeTable& types = ctx_.types;
     const bool pointer = types.is_function_pointer(callee->type);  // `(*f)(3)`, `table[i](3)`
-    const auto member = invoked && types.is_record(callee->type) ? types.record(callee->type).member_function
-                                                                 : std::optional<std::uint32_t>();
+    std::optional<std::uint32_t> member;
+    if (invoked && types.is_record(callee->type)) {
+        member = types.record(callee->type).member_function;
+    }
     if (!pointer && !member && (!types.is_record(callee->type) || !is_function_object(types.info(callee->type).decl))) {
         ctx_.report(DiagnosticFactory::not_callable(callee_range, types.name(callee->type)));
         return nullptr;

@@ -1374,10 +1374,10 @@ bool DeclarationBinder::declare_template_constant(std::uint32_t record, const as
     const bool ok =
         in_class_scope(record, [&]() { return declare_variable(field.type, var, var.declarator.range, out, nullptr); });
     ctx_.fn = previous;
-    if (!ok) {
+    Symbol* const declared = ok ? ctx_.types.record_at(record).statics->find(var.declarator.name) : nullptr;
+    if (declared == nullptr) {
         return false;
     }
-    Symbol* declared = ctx_.types.record_at(record).statics->find(var.declarator.name);
     if ((!declared->constant && !field.type.is_constexpr) || script.frame.size() > 0) {
         ctx_.report(
             DiagnosticFactory::declaration_not_allowed(var.declarator.range, "static data member of a class template"));
@@ -1582,7 +1582,8 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, SourceRange /*ran
                 return;
             }
             bind_alias(next_alias->alias, next_alias->range);
-            if (Symbol* alias = statics->find(next_alias->alias.name); alias->kind == SymbolKind::Type) {
+            Symbol* const alias = statics->find(next_alias->alias.name);
+            if (alias != nullptr && alias->kind == SymbolKind::Type) {
                 alias->member_of = record;
                 alias->member_access = static_cast<std::uint8_t>(next_alias->access);
             }
