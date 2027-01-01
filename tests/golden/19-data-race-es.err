@@ -1,0 +1,6 @@
+examples/levels/17-data-race.cpp:9:9: error E0514: Comportamiento indefinido: los hilos 3 y 2 usan a la vez la misma memoria ('basket'), y uno de ellos la cambia (data race)
+  9 |         ++basket;
+    |         ^~~~~~~~
+examples/levels/17-data-race.cpp:9:9: nota E0515: El hilo 2 la usa aquí
+  9 |         ++basket;
+    |         ^~~~~~~~

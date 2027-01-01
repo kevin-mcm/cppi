@@ -4,8 +4,44 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [1.1.0] - 2027-01-01
+
+Macros and threads.
+
 ### Added
+- The preprocessor (feature `preprocessor`, which gave E0302):
+  - `#define` and `#undef`, with and without arguments, `#` and `##`; `__VA_ARGS__` (C++11, feature `variadic-macros`) and `__VA_OPT__` (C++20, feature `va-opt`);
+  - `#if`, `#ifdef`, `#ifndef`, `#elif`, `#else` and `#endif`, with `defined` and `__has_include`; `#elifdef` and `#elifndef` (C++23, feature `elifdef`);
+  - `#error` and `#warning`, `__cplusplus`, `__LINE__` and `__FILE__`;
+  - `assert` (and `NDEBUG`), and the macros of `<climits>`, `<cfloat>` and `<cstdlib>`;
+  - a mistake in the code that a macro wrote is reported where the macro is used, with a note that shows what it became;
+  - new diagnostics E0103 to E0111, and E0408 `assertion-failed`.
+- Threads. They take turns on the real thread that runs the program, so it does the same every time, and the game needs no change (see [docs/adr/0013-threads-by-turns.md](docs/adr/0013-threads-by-turns.md)):
+  - `std::thread` and `std::jthread`, `std::this_thread`, the mutexes and their locks, `std::call_once`, `std::condition_variable`, `std::atomic`, semaphores, `std::latch`, `std::barrier`, `std::stop_token`, `<chrono>`, `<ratio>` and `<system_error>`, each from its standard (E0304);
+  - what goes wrong is explained: data races (E0514, with the note E0515), deadlocks (E0409, with a note E0410 for each thread), threads that nobody joins (E0411) and mutexes unlocked by another thread (E0516).
+- Passing functions on: `std::invoke` (C++17), `std::ref` and `std::cref`; `&Class::function`, which those, `std::function` and `std::thread` call; and static member functions as pointers to functions.
+- Objects that move: a `T&&` overload is chosen for what can be moved, and forwarding references keep what they are given (`std::forward`). Containers move their elements instead of copying them and take the ones that only move (`std::vector<std::unique_ptr<int>>`); `std::vector` has `emplace_back`, and queues and stacks have `emplace`.
+- User-defined literals (C++11, feature `user-defined-literals`): `1.5_km`, and from the library `"text"s`, `100ms` and the rest.
+- Class templates without their `<...>` (C++17, feature `class-template-deduction`): `std::pair p(1, 2.5);`.
+- Classes name types (`typedef` and `using`) and have `mutable` members; `sizeof(Class)`; functions whose return type is `auto` can give an object; values of templates have defaults (`template <class T, int N = 3>`).
 - Each release comes with the reference of the public API, `cppi-<version>-reference.tar.gz`, which [cppi's site](https://cppi-site.vercel.app/en/versions) shows.
+
+### Changed
+- A game that does not lock the feature `preprocessor` now lets its players use macros. Threads have no feature of their own: they are in the library from C++11.
+
+### Fixed
+- A static member function that returns an object wrote it over other variables.
+- Lambdas:
+  - one that captures by copy never destroyed what it held, which gave a false warning of a memory leak (E0510);
+  - they see the types and the `using namespace` of the function around them (E0214), and use the private members of their class (E0223).
+- `Guard lock(mutex);` is a variable inside a member function too. It gave E0231.
+- A class can use what it inherits with `private`. It gave E0223.
+- The default argument of a function means what it meant where it was written: `namespace farm { int twice(int n = size); }` gave E0201 when it was called from outside.
+- An enumerator is found through its namespace (`farm::Crop::Corn`). It gave E0201.
+- An operator that is a member does not hide the ones outside the class (E0203).
+- A `const` map has `find`, and `std::accumulate` reads a `const` vector.
+- `requires (sizeof(T) >= 4)`, with its parentheses, can hold. It never did (E0238).
+- The functions of several namespaces in use add up as overloads. Only those of the first one counted, so `store(2.5)` could call a `store(int)`.
 
 ## [1.0.1] - 2026-12-31
 

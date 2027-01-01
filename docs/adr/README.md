@@ -15,3 +15,5 @@ Every important decision is written down with its context and consequences, so t
 | [0009](0009-undefined-behavior-as-a-mechanic.md) | Undefined behavior as a game mechanic | Accepted |
 | [0010](0010-script-mode-parsing-fallback.md) | Script mode: re-parsing failed top-level items as a block | Accepted |
 | [0011](0011-statement-cost-unit.md) | Charging per statement as well as per instruction | Accepted |
+| [0012](0012-preprocessor.md) | A preprocessor of its own, before the parser | Accepted |
+| [0013](0013-threads-by-turns.md) | Threads that take turns on one machine | Accepted |

@@ -1,0 +1,5 @@
+--std
+c++11
+--lang
+en
+examples/levels/18-deadlock.cpp
