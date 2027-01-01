@@ -23,6 +23,16 @@ enum class DiagCode : std::uint16_t {
     SyntaxError = 100,     ///< args: none
     MissingToken = 101,    ///< args: token
     NestingTooDeep = 102,  ///< args: limit
+    // The preprocessor ---------------------------------------------------
+    UnknownDirective = 103,         ///< args: name, [suggestion]
+    InvalidDirective = 104,         ///< args: directive ("define")
+    UnterminatedConditional = 105,  ///< args: directive (an `#if` without its `#endif`)
+    UnmatchedDirective = 106,       ///< args: directive (an `#endif` without its `#if`)
+    UnclosedMacroCall = 107,        ///< args: macro
+    DirectiveMessage = 108,         ///< error or warning; args: [message] (`#error`, `#warning`)
+    InvalidPaste = 109,             ///< args: left, right (two pieces that `##` cannot join)
+    ExpansionTooLarge = 110,        ///< args: limit (pieces of code that macros can write)
+    ExpandedFrom = 111,             ///< note; args: macro, text (what the macro above became)
     // Semantic ----------------------------------------------------------
     UnknownFunction = 200,          ///< args: name, [suggestion]
     UnknownIdentifier = 201,        ///< args: name, [suggestion]
@@ -83,6 +93,10 @@ enum class DiagCode : std::uint16_t {
     ExceptionDuringUnwind = 405,  ///< args: type (thrown while another exception was unwinding)
     NoActiveException = 406,      ///< args: none (`throw;` outside a handler)
     InternalError = 407,          ///< args: what (a bug in cppi, not in the program)
+    AssertionFailed = 408,        ///< args: condition (of an `assert`)
+    Deadlock = 409,               ///< args: none (a WaitingThread note follows for each thread)
+    WaitingThread = 410,          ///< note; args: thread, [name, owner], [target], [condition] (what it waits for)
+    ThreadNotJoined = 411,        ///< args: none (a std::thread destroyed without join() or detach())
     // Undefined behavior ----------------------------------------------------
     DivisionByZero = 500,     ///< args: none
     IntegerOverflow = 501,    ///< args: type
@@ -98,6 +112,9 @@ enum class DiagCode : std::uint16_t {
     PureVirtualCall = 511,    ///< args: function
     InvalidPointer = 512,     ///< args: none
     BadAccess = 513,          ///< args: what ("std::optional" or "std::expected")
+    DataRace = 514,           ///< args: [name], thread, other (two threads that use it at once)
+    RacingAccess = 515,       ///< note; args: thread (the other use of a DataRace)
+    MutexNotOwned = 516,      ///< args: none (unlocked by a thread that does not hold it)
 };
 
 /// True for codes in the 5xx group.

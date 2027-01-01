@@ -88,6 +88,18 @@ public:
         sink.report(std::move(d), in_library || in_instance);
     }
 
+    /// The symbol of a name that stands for `type` (an alias, a template's
+    /// parameter): with a class come its own names (`Period::num`).
+    [[nodiscard]] Symbol type_symbol(TypeRef type) const {
+        Symbol symbol;
+        symbol.kind = SymbolKind::Type;
+        symbol.type = type;
+        if (types.is_record(type)) {
+            symbol.scope = types.record(type).statics;
+        }
+        return symbol;
+    }
+
     /// False, after reporting E0304, if `symbol` is a library name that a later
     /// standard introduced and the player's code (not the prelude) uses it.
     bool allow_library_name(const Symbol* symbol, SourceRange range, std::string_view name) {

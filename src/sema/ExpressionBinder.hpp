@@ -19,6 +19,7 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -57,6 +58,9 @@ public:
     /// Calls the conversion operator `function` on `object`.
     [[nodiscard]] BExprPtr call_conversion(BExprPtr object, std::uint32_t function);
 
+    /// `object` turned into a `to` by its conversion operator, if that is how a class becomes
+    /// one; otherwise `object` as it is (the right type already, or a constructor's argument).
+    [[nodiscard]] BExprPtr convert_object(BExprPtr object, TypeRef to);
     /// What a callee receives for a parameter of type `param`.
     [[nodiscard]] BExprPtr as_argument(BExprPtr arg, TypeRef param);
 
@@ -77,6 +81,10 @@ public:
 
     /// Member lookup, shared with the other binders.
     [[nodiscard]] MemberLookup& members() noexcept { return members_; }
+
+    /// Whether `name`, alone in the function being bound, is a data member or a member function:
+    /// of its class, of its bases or, in a lambda, of what it captured.
+    [[nodiscard]] bool names_member(const std::string& name) const;
 
     /// `object.name(args)`, reporting if there is no such member function.
     [[nodiscard]] BExprPtr call_method(BExprPtr object, const std::string& name, std::vector<BExprPtr> args,
@@ -100,6 +108,10 @@ public:
     /// `f(args)` on a function object.
     BExprPtr call_function_object(BExprPtr object, std::vector<BExprPtr> args, SourceRange range,
                                   SourceRange callee_range);
+    /// Calls a value: a pointer to a function or a function object. `invoked`: as std::invoke
+    /// does, so also `&Class::function`, which takes the object as its first argument.
+    BExprPtr call_value(BExprPtr callee, std::span<const ast::Expr> written, SourceRange range,
+                        SourceRange callee_range, bool invoked);
 
     /// `Point(1, 2)`: a temporary object built by a constructor.
     [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range);
@@ -125,6 +137,8 @@ public:
     /// `__cppi_deallocate(p)` (prelude only): frees storage from allocate()
     /// without running destructors.
     [[nodiscard]] BExprPtr deallocate(BExprPtr pointer, SourceRange range);
+    /// `__cppi_thread_start(entry, task)` (prelude only): a new thread runs `entry(task)`.
+    [[nodiscard]] BExprPtr start_thread(const ast::CallExpr& c, SourceRange range);
 
     // Small node builders shared with the other binders.
     /// A bound expression of `type` holding `node`.
@@ -163,6 +177,19 @@ private:
     BExprPtr method_call(const ast::CallExpr& call, const ast::MemberExpr& callee, SourceRange range);
     /// A unary operator (built-in or overloaded).
     BExprPtr unary(const ast::UnaryExpr& u, SourceRange range);
+    /// Calls a member function; the object, or a pointer to it, is the first argument.
+    BExprPtr call_member(std::uint32_t function, std::vector<BExprPtr> args, SourceRange range);
+    /// Calls the member function `callee`, already chosen, on `object`. `dynamic`: as a virtual one if it is.
+    BExprPtr call_on(BExprPtr object, const Callee& callee, std::vector<BExprPtr> args, SourceRange range,
+                     bool dynamic);
+    /// What a pointer points to: `*pointer`.
+    [[nodiscard]] BExprPtr pointee(BExprPtr pointer, SourceRange range) const;
+    /// A static member function as a value, alone in `functions`: a pointer to it, as for any other function.
+    /// @return nullopt if it is another kind of member function, or there are several.
+    std::optional<BExprPtr> static_function(const std::vector<std::uint32_t>& functions, SourceRange range);
+    /// `&Class::name`, for a member that is not static.
+    /// @return nullopt if `id` names anything else; null if it does but cannot be used.
+    std::optional<BExprPtr> member_pointer(const ast::Identifier& id, SourceRange range);
     /// A binary operator (built-in or overloaded).
     BExprPtr binary(const ast::BinaryExpr& b, SourceRange range);
     /// A built-in arithmetic, comparison or pointer operator, after the usual
@@ -190,6 +217,9 @@ private:
     BExprPtr cast(const ast::CastExpr& c, SourceRange range);
     /// For `p->x` on a class: applies its operator-> until a pointer results.
     BExprPtr through_arrow(BExprPtr base, SourceRange range);
+    /// The class that an expression like `Point` or `Box<int>` names, or nullopt if it is no class; the
+    /// inner nullopt: it is one, but not valid (already reported).
+    std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr);
     /// `sizeof`.
     BExprPtr size_of(const ast::SizeofExpr& s, SourceRange range);
     /// `new`.
@@ -202,6 +232,14 @@ private:
     /// Overloaded operators: is there a user-declared `name` (e.g. "operator+")
     /// for these operand types? Then calls it.
     [[nodiscard]] bool has_operator(std::string_view name, const BExpr& lhs, const BExpr* rhs);
+    /// The operators that the class of a left operand has as members.
+    struct MemberOperators {
+        bool found = false;                          ///< some take that many operands, whatever their types
+        ConversionRank best = ConversionRank::None;  ///< the best conversion of the right operand
+        std::vector<Callee> instances;               ///< the ones that come from templates
+    };
+    /// The member operators called `name` for these operands (`rhs` is null for a unary one).
+    [[nodiscard]] MemberOperators member_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// Non-member operator functions named `name` that could take these operands.
     [[nodiscard]] std::vector<Callee> free_operators(std::string_view name, const BExpr& lhs, const BExpr* rhs);
     /// Calls the overloaded operator `name` with one or two operands.

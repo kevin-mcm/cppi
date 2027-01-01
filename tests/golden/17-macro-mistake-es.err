@@ -1,0 +1,6 @@
+examples/levels/15-macro-mistake.cpp:4:10: error E0100: Este código no es C++ válido
+  4 | int rows[SIZE];
+    |          ^~~~
+examples/levels/15-macro-mistake.cpp:4:10: nota E0111: 'SIZE' se convierte en: 5;
+  4 | int rows[SIZE];
+    |          ^~~~

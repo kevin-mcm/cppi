@@ -11,6 +11,17 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0100 | `syntax-error` | — | The text is not valid C++. |
 | E0101 | `missing-token` | `token`, [`line`] | A symbol is missing, for example `;`, `)` or `}`. The range is empty and sits right after the last token before it. `line` is set when the token belongs at the end of that line (`int a = 5` ⏎ → "missing ';' at the end of line 1"). |
 | E0102 | `nesting-too-deep` | `limit` | Expressions nested more than `limit` levels deep. |
+| E0103 | `unknown-directive` | `name`, `[suggestion]` | A `#` line that is not a directive: `#defin SIZE 3`. |
+| E0104 | `invalid-directive` | `directive` | A directive with something missing or out of place: `#define` without a name, a `#` or `##` that the macro cannot use, `#if` with a condition that cannot be computed. |
+| E0105 | `unterminated-conditional` | `directive` | An `#if`, `#ifdef` or `#ifndef` without its `#endif`. |
+| E0106 | `unmatched-directive` | `directive` | An `#else`, `#elif` or `#endif` without its `#if`. |
+| E0107 | `unclosed-macro-call` | `macro` | The `)` that ends the arguments of a macro is missing. |
+| E0108 | `directive-message` | `[message]` | The program's own message: `#error` (an error) or `#warning` (a *warning*). |
+| E0109 | `invalid-paste` | `left`, `right` | `##` joins two pieces that do not make one: `+` and `/`. |
+| E0110 | `expansion-too-large` | `limit` | The macros of the program write more than `limit` pieces of code. |
+| E0111 | `expanded-from` | `macro`, `text` | *Note* after a mistake in the code that a macro wrote: what the macro became (`'SIZE' becomes: 5;`). |
+
+A mistake in the code that a macro wrote is reported where the macro is used.
 
 ## 2xx · Semantics
 
@@ -95,10 +106,12 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | `namespaces` | C++98 | | `designated-initializers` | C++20 |
 | `exceptions` | C++98 | | `three-way-comparison` | C++20 |
 | `preprocessor` | C++98 | | `consteval` | C++20 |
-| | | | `lambda-copies-this` | C++17 |
-| | | | `multidimensional-subscript` | C++23 |
+| `variadic-macros` | C++11 | | `lambda-copies-this` | C++17 |
+| `va-opt` | C++20 | | `class-template-deduction` | C++17 |
+| `elifdef` | C++23 | | `multidimensional-subscript` | C++23 |
+| `user-defined-literals` | C++11 | | | |
 
-`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `strings` (the old feature key for string literals) and `preprocessor` (`#define` and friends) are recognized but not implemented yet; `#include` is accepted and ignored.
+`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) is recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
 
 ## 4xx · Execution
 
@@ -112,6 +125,12 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0405 | `exception-during-unwind` | `type` | An exception was thrown while another one was still unwinding (e.g. from a destructor). |
 | E0406 | `no-active-exception` | — | `throw;` with no exception being handled. |
 | E0407 | `internal-error` | `what` | A bug in cppi, not in the program (e.g. `operand stack underflow`): the run stops instead of misbehaving. Please report it. |
+| E0408 | `assertion-failed` | `condition` | An `assert` whose condition is false. `condition` is the code between its parentheses. |
+| E0409 | `deadlock` | — | Every thread waits and none can go on. An E0410 follows for each one. |
+| E0410 | `waiting-thread` | `thread`, [`name`, `owner`], [`target`], [`condition`] | *Note*: what `thread` waits for. `name` is a lock that the thread `owner` has; `target`, a thread that has to end; `condition`, a condition variable that somebody has to notify. |
+| E0411 | `thread-not-joined` | — | A `std::thread` is destroyed without `join()` or `detach()`. |
+
+Threads are numbers: 1 is `main`, and the others follow in the order they start.
 
 ## 5xx · Undefined behavior
 
@@ -133,6 +152,9 @@ In real C++ these would silently corrupt the program or crash it; here they stop
 | E0511 | `pure-virtual-call` | `function` | A pure virtual function is called (from a constructor or destructor). |
 | E0512 | `invalid-pointer` | — | Using a pointer outside the object it points into, or to a local variable of a function that already returned. |
 | E0513 | `bad-access` | `what` | `*opt` on an empty `std::optional` (`what` = `std::optional`), or `*e` on a `std::expected` holding an error (`what` = `std::expected`). `opt.value()` and `e.value()` throw `std::bad_optional_access` and `std::bad_expected_access` instead. |
+| E0514 | `data-race` | `[name]`, `thread`, `other` | Two threads use the same memory at once, and one of them changes it. `thread` is the one that stops and `name`, the variable. An E0515 follows. |
+| E0515 | `racing-access` | `thread` | *Note* of a data race: where the other thread used it. |
+| E0516 | `mutex-not-owned` | — | A mutex is unlocked by a thread that does not hold it. |
 
 ## Translation example
 

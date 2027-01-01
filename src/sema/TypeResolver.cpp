@@ -7,15 +7,16 @@
 #include "sema/TypeResolver.hpp"
 
 #include "sema/ExpressionBinder.hpp"
-#include "sema/NameSuggester.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/NameSuggester.hpp"
 
 #include <string_view>
 
 namespace cppi::sema {
 
 using detail::DiagnosticFactory;
+using detail::NameSuggester;
 
 std::optional<TypeRef> TypeResolver::builtin(const std::string& name) const {
     if (name == "bool") return TypeTable::kBool;
@@ -111,6 +112,16 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
     }
     if (symbol != nullptr && symbol->kind == SymbolKind::Type) {
         ctx_.allow_library_name(symbol, spec.range, spec.name);
+        // `Road::length`: the class decides which functions may use its names.
+        if (symbol->member_of && !spec.scope.empty() && ctx_.fn != nullptr && ctx_.fn->function != 0) {
+            const auto access = static_cast<ast::Access>(symbol->member_access);
+            if (!ctx_.expressions->members().accessible(access, *symbol->member_of, ctx_.fn->record)) {
+                ctx_.report(DiagnosticFactory::inaccessible_member(
+                    spec.range, spec.name, ctx_.types.record_at(*symbol->member_of).name,
+                    access == ast::Access::Private ? "private" : "protected"));
+                return std::nullopt;
+            }
+        }
         out.type = symbol->type;
         return out;
     }
@@ -126,8 +137,11 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
 
 std::optional<ResolvedType> TypeResolver::apply(ResolvedType base, const ast::Declarator& declarator) {
     ResolvedType out = base;
+    bool written_reference = false;  // `int& &` is an error; `T&` with a T that is a reference is not
     for (const auto& part : declarator.parts) {
-        if (ctx_.types.is_reference(out.type) && part.kind != ast::DeclaratorKind::Reference) {
+        const bool reference =
+            part.kind == ast::DeclaratorKind::Reference || part.kind == ast::DeclaratorKind::RvalueReference;
+        if (ctx_.types.is_reference(out.type) && !reference) {
             ctx_.report(DiagnosticFactory::declaration_not_allowed(part.range, "pointer or array of references"));
             return std::nullopt;
         }
@@ -155,9 +169,19 @@ std::optional<ResolvedType> TypeResolver::apply(ResolvedType base, const ast::De
             }
             case ast::DeclaratorKind::Reference:
             case ast::DeclaratorKind::RvalueReference:
-                if (ctx_.types.is_reference(out.type)) {
+                if (written_reference) {
                     ctx_.report(DiagnosticFactory::declaration_not_allowed(part.range, "reference to reference"));
                     return std::nullopt;
+                }
+                written_reference = true;
+                if (ctx_.types.is_reference(out.type)) {
+                    // T& & and T& && are T&, and only T&& && is T&& ([dcl.ref]).
+                    const TypeInfo inner = ctx_.types.info(out.type);
+                    if (part.kind == ast::DeclaratorKind::Reference) {
+                        out.type = ctx_.types.reference_to(inner.target, inner.target_const);
+                    }
+                    out.is_const = false;
+                    break;
                 }
                 out.type =
                     ctx_.types.reference_to(out.type, out.is_const, part.kind == ast::DeclaratorKind::RvalueReference);

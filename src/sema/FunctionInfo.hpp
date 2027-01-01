@@ -13,11 +13,14 @@
 #include <cppi/SourceRange.hpp>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
 
 namespace cppi::sema {
+
+class Scope;
 
 /// A parameter of a function the player declared.
 struct ParamInfo {
@@ -26,6 +29,8 @@ struct ParamInfo {
     TypeRef type = 0;  ///< as declared (may be a reference type)
     /// Default argument, or nullptr (valid during analysis only).
     const ast::Expr* default_value = nullptr;
+    /// What was visible where the default argument is written: its names mean that, wherever the call is.
+    std::shared_ptr<const std::vector<Scope*>> default_home;
     /// Where it is declared.
     SourceRange range;
 };

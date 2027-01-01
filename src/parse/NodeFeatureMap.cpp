@@ -103,6 +103,7 @@ constexpr Entry kTable[] = {
     {"nullptr", Feature::Nullptr},
     {"static_assert_declaration", Feature::StaticAssert},
     {"alias_declaration", Feature::TypeAliases},
+    {"user_defined_literal", Feature::UserDefinedLiterals},
 
     {"structured_binding_declarator", Feature::StructuredBindings},
 
@@ -157,6 +158,10 @@ std::optional<Feature> NodeFeatureMap::feature_of(TSNode node, std::string_view 
     // Kinds whose feature depends on their contents.
     if (kind == "if_statement") {
         return has_child_of_kind(node, "constexpr") ? Feature::IfConstexpr : Feature::Conditionals;
+    }
+    if (kind == "operator_name") {  // `operator""_km`
+        const bool literal = text_of(node, source).find('"') != std::string_view::npos;
+        return literal ? std::optional<Feature>(Feature::UserDefinedLiterals) : std::nullopt;
     }
     if (kind == "enum_specifier") {
         return (has_child_of_kind(node, "class") || has_child_of_kind(node, "struct")) ? Feature::EnumClass

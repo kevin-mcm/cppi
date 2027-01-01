@@ -59,15 +59,28 @@ Written in C++ and compiled together with the player's code (see [ADR 0008](adr/
 - C++14: binary literals, digit separators, generic lambdas (`[](auto x)`), deduced return types (`auto f()`).
 - C++17: structured bindings, `if constexpr` (the discarded branch is not compiled), `inline` static members, `std::optional`, `std::variant`.
 - C++23: multidimensional `operator[]` (`m[2, 3]`), `std::expected`, `std::optional::and_then`/`transform`/`or_else`, `std::to_underlying`.
+- Objects that move: rvalue overloads, forwarding references and `std::forward`, containers that move their elements and build them in place (`emplace_back`).
+- User-defined literals (C++11) and class templates without their `<...>` (C++17).
 - Library names follow the standard: using a name newer than the program's standard is E0304.
 - C++20: `operator<=>` and defaulted comparisons, designated initializers, `consteval`, concepts (`concept`, `requires` clauses and expressions, constrained template parameters, `Concept auto` parameters and abbreviated function templates, overloads ordered by constraints), with E0238 explaining which constraint failed.
 
+## ✅ Preprocessor
+
+`#define` and `#undef`, with and without arguments (`#`, `##`, `__VA_ARGS__`, `__VA_OPT__`), `#if` and its family, `#error`, `#warning`, and the macros of `<cassert>`, `<climits>`, `<cfloat>` and `<cstdlib>`. A mistake in the code that a macro wrote says what the macro became (see [ADR 0012](adr/0012-preprocessor.md)).
+
+## ✅ Threads
+
+- `std::thread` and `std::jthread`, `std::this_thread`, every mutex and lock, `std::call_once`, `std::condition_variable`, `std::atomic`, semaphores, `std::latch`, `std::barrier`, `std::stop_token` and `<chrono>`.
+- Threads take turns on one machine, so a program does the same every time (see [ADR 0013](adr/0013-threads-by-turns.md)).
+- Data races (E0514), deadlocks (E0409), threads that nobody joins (E0411) and mutexes unlocked by another thread (E0516) are explained.
+
 ## Next
 
-- Preprocessor macros (`#define`): recognized, reported as not implemented (E0302).
+- `std::async`, `std::future` and `std::promise`; `thread_local`.
+- Pointers to data members, and `.*` and `->*`: for now `std::invoke`, `std::function` and `std::thread` take `&Class::function`.
 - `std::variant` with more than four alternatives, `std::function` and `std::tuple` with more parameters.
 - More containers (`set`, `deque`) and algorithms; ranges.
-- C++20 coroutines and modules; threads as several automatons.
+- C++20 coroutines and modules.
 
 ## Known technical debt
 

@@ -12,7 +12,10 @@ namespace {
 
 // Kept free of string literals: they would cost operations at startup.
 constexpr std::string_view kSource = R"cpp(
+    using size_t = unsigned long;
     namespace std {
+
+    using size_t = unsigned long;
 
     // --- Output -------------------------------------------------------------------
 
@@ -99,9 +102,9 @@ constexpr std::string_view kSource = R"cpp(
     }
     template <class T>
     void swap(T& a, T& b) {
-        T t = a;
-        a = b;
-        b = t;
+        T t = std::move(a);
+        a = std::move(b);
+        b = std::move(t);
     }
     int abs(int x) {
         return x < 0 ? -x : x;
@@ -298,8 +301,8 @@ constexpr std::string_view kSource = R"cpp(
         }
         return n;
     }
-    template <class T>
-    T accumulate(T* first, T* last, T init) {
+    template <class T, class A>
+    A accumulate(const T* first, const T* last, A init) {
         for (; first != last; ++first) {
             init = init + *first;
         }
@@ -647,6 +650,21 @@ constexpr std::string_view kSource = R"cpp(
         bad_function_call() : exception("bad function call") {}
     };
 
+    // --- Literals (C++14): "text"s ------------------------------------------------------
+    namespace literals {
+    namespace string_literals {
+    string operator""s(const char* text, size_t size) {
+        string out;
+        for (size_t i = 0; i < size; ++i) {
+            out.push_back(text[i]);
+        }
+        return out;
+    }
+    }  // namespace string_literals
+    using namespace string_literals;
+    }  // namespace literals
+    using namespace literals;
+
     char& string::at(int i) {
         if (i < 0 || i >= size_) {
             throw out_of_range("string::at: index out of range");
@@ -688,6 +706,7 @@ constexpr std::string_view kSource = R"cpp(
                 ++size_;
             }
         }
+        vector(vector<T>&& other) : data_(other.data_), size_(other.size_), capacity_(other.capacity_) { other.release(); }
         ~vector() {
             clear();
             __cppi_deallocate(data_);
@@ -704,6 +723,17 @@ constexpr std::string_view kSource = R"cpp(
             return *this;
         }
 
+        vector<T>& operator=(vector<T>&& other) {
+            if (this != &other) {
+                clear();
+                __cppi_deallocate(data_);
+                data_ = other.data_;
+                size_ = other.size_;
+                capacity_ = other.capacity_;
+                other.release();
+            }
+            return *this;
+        }
         vector<T>& operator=(initializer_list<T> list) {
             clear();
             assign_list(list);
@@ -759,6 +789,62 @@ constexpr std::string_view kSource = R"cpp(
             }
             ++size_;
         }
+        void push_back(T&& value) {
+            T* storage = room();
+            __cppi_construct_moved(storage + size_, value);
+            settle(storage);
+        }
+        T& emplace_back() {
+            T* storage = room();
+            __cppi_construct(storage + size_);
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A>
+        T& emplace_back(A&& a) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a));
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A, class B>
+        T& emplace_back(A&& a, B&& b) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a), std::forward<B>(b));
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A, class B, class C>
+        T& emplace_back(A&& a, B&& b, C&& c) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A, class B, class C, class D>
+        T& emplace_back(A&& a, B&& b, C&& c, D&& d) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d));
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A, class B, class C, class D, class E>
+        T& emplace_back(A&& a, B&& b, C&& c, D&& d, E&& e) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d), std::forward<E>(e));
+            settle(storage);
+            return data_[size_ - 1];
+        }
+        template <class A, class B, class C, class D, class E, class F>
+        T& emplace_back(A&& a, B&& b, C&& c, D&& d, E&& e, F&& f) {
+            T* storage = room();
+            __cppi_construct(storage + size_, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d), std::forward<E>(e), std::forward<F>(f));
+            settle(storage);
+            return data_[size_ - 1];
+        }
         void pop_back() {
             __cppi_check_index(size_ - 1, size_);
             --size_;
@@ -801,7 +887,7 @@ constexpr std::string_view kSource = R"cpp(
             int index = position - data_;
             __cppi_check_index(index, size_);
             for (int i = index; i + 1 < size_; ++i) {
-                data_[i] = data_[i + 1];
+                data_[i] = std::move(data_[i + 1]);
             }
             --size_;
             __cppi_destroy(data_ + size_);
@@ -809,6 +895,21 @@ constexpr std::string_view kSource = R"cpp(
         }
 
     private:
+        // The storage where one more element fits: the current one, or a bigger one that
+        // takes the others in settle(), once the new one is built (it may be made from them).
+        T* room() const { return size_ < capacity_ ? data_ : __cppi_allocate<T>(capacity_ == 0 ? 4 : capacity_ * 2); }
+        void settle(T* storage) {
+            if (storage != data_) {
+                relocate(storage, capacity_ == 0 ? 4 : capacity_ * 2);
+            }
+            ++size_;
+        }
+        // Another vector has the elements now.
+        void release() {
+            data_ = 0;
+            size_ = 0;
+            capacity_ = 0;
+        }
         // Appends the elements of `list` (the vector is empty).
         void assign_list(initializer_list<T> list) {
             reserve(list.size());
@@ -997,6 +1098,29 @@ constexpr std::string_view kSource = R"cpp(
         return t;
     }
 
+    // --- std::invoke (C++17): up to four arguments, the object included ------------------
+    // __cppi_invoke(f, a...) calls f(a...) and, when f is `&Class::function`, a.f(...) or a->f(...).
+    template <class F>
+    auto invoke(F f) {
+        return __cppi_invoke(f);
+    }
+    template <class F, class A>
+    auto invoke(F f, A&& a) {
+        return __cppi_invoke(f, std::forward<A>(a));
+    }
+    template <class F, class A, class B>
+    auto invoke(F f, A&& a, B&& b) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b));
+    }
+    template <class F, class A, class B, class C>
+    auto invoke(F f, A&& a, B&& b, C&& c) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+    }
+    template <class F, class A, class B, class C, class D>
+    auto invoke(F f, A&& a, B&& b, C&& c, D&& d) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d));
+    }
+
     // --- std::function (C++11): up to three arguments ----------------------------------
     // `std::function<int(int)>` is __function<int, int> (the compiler maps the
     // function type). It owns a copy of the callable behind an abstract base,
@@ -1013,13 +1137,13 @@ constexpr std::string_view kSource = R"cpp(
         __callable(const F& f) : __f(f) {}
         R __call(A1 a1, A2 a2, A3 a3) override {
             if constexpr (__cppi_is_same<A1, __tuple_none>()) {
-                return __f();
+                return __cppi_invoke(__f);
             } else if constexpr (__cppi_is_same<A2, __tuple_none>()) {
-                return __f(a1);
+                return __cppi_invoke(__f, a1);
             } else if constexpr (__cppi_is_same<A3, __tuple_none>()) {
-                return __f(a1, a2);
+                return __cppi_invoke(__f, a1, a2);
             } else {
-                return __f(a1, a2, a3);
+                return __cppi_invoke(__f, a1, a2, a3);
             }
         }
         __callable_base<R, A1, A2, A3>* __clone() const override { return new __callable<F, R, A1, A2, A3>(__f); }
@@ -1089,6 +1213,23 @@ constexpr std::string_view kSource = R"cpp(
             }
             return *this;
         }
+        queue(queue<T>&& other) : data_(other.data_), head_(other.head_), size_(other.size_), capacity_(other.capacity_) {
+            other.release();
+        }
+        queue<T>& operator=(queue<T>&& other) {
+            if (this != &other) {
+                while (size_ > 0) {
+                    pop();
+                }
+                __cppi_deallocate(data_);
+                data_ = other.data_;
+                head_ = other.head_;
+                size_ = other.size_;
+                capacity_ = other.capacity_;
+                other.release();
+            }
+            return *this;
+        }
 
         bool empty() const { return size_ == 0; }
         int size() const { return size_; }
@@ -1109,23 +1250,59 @@ constexpr std::string_view kSource = R"cpp(
             return data_[(head_ + size_ - 1) % capacity_];
         }
         void push(const T& value) {
-            if (size_ < capacity_) {
-                __cppi_construct(data_ + (head_ + size_) % capacity_, value);
-            } else {
-                // `value` may be one of the elements: copy it before the old storage goes.
-                int n = capacity_ == 0 ? 4 : capacity_ * 2;
-                T* bigger = __cppi_allocate<T>(n);
-                __cppi_construct(bigger + size_, value);
-                for (int i = 0; i < size_; ++i) {
-                    __cppi_construct_moved(bigger + i, data_[(head_ + i) % capacity_]);
-                    __cppi_destroy(data_ + (head_ + i) % capacity_);
-                }
-                __cppi_deallocate(data_);
-                data_ = bigger;
-                head_ = 0;
-                capacity_ = n;
-            }
-            ++size_;
+            T* storage = room();
+            __cppi_construct(storage + place(storage), value);
+            settle(storage);
+        }
+        void push(T&& value) {
+            T* storage = room();
+            __cppi_construct_moved(storage + place(storage), value);
+            settle(storage);
+        }
+        template <class A>
+        T& emplace(A&& a) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a));
+            settle(storage);
+            return back();
+        }
+        template <class A, class B>
+        T& emplace(A&& a, B&& b) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a), std::forward<B>(b));
+            settle(storage);
+            return back();
+        }
+        template <class A, class B, class C>
+        T& emplace(A&& a, B&& b, C&& c) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+            settle(storage);
+            return back();
+        }
+        template <class A, class B, class C, class D>
+        T& emplace(A&& a, B&& b, C&& c, D&& d) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d));
+            settle(storage);
+            return back();
+        }
+        template <class A, class B, class C, class D, class E>
+        T& emplace(A&& a, B&& b, C&& c, D&& d, E&& e) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d), std::forward<E>(e));
+            settle(storage);
+            return back();
+        }
+        template <class A, class B, class C, class D, class E, class F>
+        T& emplace(A&& a, B&& b, C&& c, D&& d, E&& e, F&& f) {
+            T* storage = room();
+            __cppi_construct(storage + place(storage), std::forward<A>(a), std::forward<B>(b), std::forward<C>(c),
+                             std::forward<D>(d), std::forward<E>(e), std::forward<F>(f));
+            settle(storage);
+            return back();
         }
         void pop() {
             __cppi_check_index(0, size_);
@@ -1135,6 +1312,29 @@ constexpr std::string_view kSource = R"cpp(
         }
 
     private:
+        // As in std::vector: the new element is built before the old storage goes.
+        T* room() const { return size_ < capacity_ ? data_ : __cppi_allocate<T>(capacity_ == 0 ? 4 : capacity_ * 2); }
+        int place(const T* storage) const { return storage == data_ ? (head_ + size_) % capacity_ : size_; }
+        void settle(T* storage) {
+            if (storage != data_) {
+                for (int i = 0; i < size_; ++i) {
+                    __cppi_construct_moved(storage + i, data_[(head_ + i) % capacity_]);
+                    __cppi_destroy(data_ + (head_ + i) % capacity_);
+                }
+                __cppi_deallocate(data_);
+                data_ = storage;
+                head_ = 0;
+                capacity_ = capacity_ == 0 ? 4 : capacity_ * 2;
+            }
+            ++size_;
+        }
+        void release() {
+            data_ = 0;
+            head_ = 0;
+            size_ = 0;
+            capacity_ = 0;
+        }
+
         T* data_;
         int head_;
         int size_;
@@ -1152,6 +1352,33 @@ constexpr std::string_view kSource = R"cpp(
             return c_[c_.size() - 1];
         }
         void push(const T& value) { c_.push_back(value); }
+        void push(T&& value) { c_.push_back(std::move(value)); }
+        template <class A>
+        T& emplace(A&& a) {
+            return c_.emplace_back(std::forward<A>(a));
+        }
+        template <class A, class B>
+        T& emplace(A&& a, B&& b) {
+            return c_.emplace_back(std::forward<A>(a), std::forward<B>(b));
+        }
+        template <class A, class B, class C>
+        T& emplace(A&& a, B&& b, C&& c) {
+            return c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+        }
+        template <class A, class B, class C, class D>
+        T& emplace(A&& a, B&& b, C&& c, D&& d) {
+            return c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d));
+        }
+        template <class A, class B, class C, class D, class E>
+        T& emplace(A&& a, B&& b, C&& c, D&& d, E&& e) {
+            return c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d),
+                                   std::forward<E>(e));
+        }
+        template <class A, class B, class C, class D, class E, class F>
+        T& emplace(A&& a, B&& b, C&& c, D&& d, E&& e, F&& f) {
+            return c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d),
+                                   std::forward<E>(e), std::forward<F>(f));
+        }
         void pop() { c_.pop_back(); }
 
     private:
@@ -1170,11 +1397,43 @@ constexpr std::string_view kSource = R"cpp(
         }
         void push(const T& value) {
             c_.push_back(value);
-            int i = c_.size() - 1;
-            while (i > 0 && comp_(c_[(i - 1) / 2], c_[i])) {
-                swap(c_[(i - 1) / 2], c_[i]);
-                i = (i - 1) / 2;
-            }
+            rise();
+        }
+        void push(T&& value) {
+            c_.push_back(std::move(value));
+            rise();
+        }
+        template <class A>
+        void emplace(A&& a) {
+            c_.emplace_back(std::forward<A>(a));
+            rise();
+        }
+        template <class A, class B>
+        void emplace(A&& a, B&& b) {
+            c_.emplace_back(std::forward<A>(a), std::forward<B>(b));
+            rise();
+        }
+        template <class A, class B, class C>
+        void emplace(A&& a, B&& b, C&& c) {
+            c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+            rise();
+        }
+        template <class A, class B, class C, class D>
+        void emplace(A&& a, B&& b, C&& c, D&& d) {
+            c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d));
+            rise();
+        }
+        template <class A, class B, class C, class D, class E>
+        void emplace(A&& a, B&& b, C&& c, D&& d, E&& e) {
+            c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d),
+                            std::forward<E>(e));
+            rise();
+        }
+        template <class A, class B, class C, class D, class E, class F>
+        void emplace(A&& a, B&& b, C&& c, D&& d, E&& e, F&& f) {
+            c_.emplace_back(std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d),
+                            std::forward<E>(e), std::forward<F>(f));
+            rise();
         }
         void pop() {
             __cppi_check_index(0, c_.size());
@@ -1201,6 +1460,15 @@ constexpr std::string_view kSource = R"cpp(
         }
 
     private:
+        // The last element goes up to its place in the heap.
+        void rise() {
+            int i = c_.size() - 1;
+            while (i > 0 && comp_(c_[(i - 1) / 2], c_[i])) {
+                swap(c_[(i - 1) / 2], c_[i]);
+                i = (i - 1) / 2;
+            }
+        }
+
         Container c_;
         Compare comp_;
     };
@@ -1246,6 +1514,10 @@ constexpr std::string_view kSource = R"cpp(
                 return items_.begin() + i;
             }
             return items_.end();
+        }
+        const pair<K, V>* find(const K& key) const {
+            int i = lower_bound(key);
+            return count(key) != 0 ? items_.begin() + i : items_.end();
         }
         int erase(const K& key) {
             int i = lower_bound(key);
@@ -1342,7 +1614,7 @@ constexpr std::string_view kSource = R"cpp(
         explicit shared_ptr(T* p) : p_(p), count_(new int(1)) {}
         shared_ptr(const shared_ptr<T>& other) : p_(other.p_), count_(other.count_) {
             if (count_ != 0) {
-                ++*count_;
+                __cppi_count_add(count_, 1);
             }
         }
         ~shared_ptr() { drop(); }
@@ -1352,7 +1624,7 @@ constexpr std::string_view kSource = R"cpp(
                 p_ = other.p_;
                 count_ = other.count_;
                 if (count_ != 0) {
-                    ++*count_;
+                    __cppi_count_add(count_, 1);
                 }
             }
             return *this;
@@ -1360,7 +1632,7 @@ constexpr std::string_view kSource = R"cpp(
         T& operator*() const { return *p_; }
         T* operator->() const { return p_; }
         T* get() const { return p_; }
-        int use_count() const { return count_ == 0 ? 0 : *count_; }
+        int use_count() const { return count_ == 0 ? 0 : __cppi_count_add(count_, 0); }
         void reset() {
             drop();
             p_ = 0;
@@ -1370,12 +1642,9 @@ constexpr std::string_view kSource = R"cpp(
 
     private:
         void drop() {
-            if (count_ != 0) {
-                --*count_;
-                if (*count_ == 0) {
-                    delete p_;
-                    delete count_;
-                }
+            if (count_ != 0 && __cppi_count_add(count_, -1) == 0) {
+                delete p_;
+                delete count_;
             }
         }
         T* p_;

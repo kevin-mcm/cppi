@@ -115,6 +115,11 @@ public:
     std::optional<TypeRef> bind_lambda(const ast::LambdaExpr& lambda, const std::vector<Capture>& captures,
                                        SourceRange range);
 
+    /// The type of `&Class::function`: a class of its own, so the type says which function it is.
+    /// @param function The member function, which is not static.
+    /// @param range    Where the address is taken.
+    TypeRef member_pointer(std::uint32_t function, SourceRange range);
+
     /// Creates a function entry (FunctionInfo + empty BoundFunction).
     std::uint32_t add_function(FunctionInfo info);
     /// The body of a defaulted operator== or operator<=> (C++20), written as
@@ -157,6 +162,8 @@ private:
     [[nodiscard]] bool same_params(const std::vector<ParamInfo>& a, const std::vector<ParamInfo>& b) const;
     /// `void Point::move() { ... }`: defines a member function declared in its class.
     void define_out_of_class(const ast::FunctionDecl& decl, SourceRange range);
+    /// `std::pair p(1, 2.5);`: the class its initializer makes (C++17), or nullopt after reporting why.
+    std::optional<ResolvedType> deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var);
     /// The names of `auto [a, b] = ...` refer into the hidden variable `whole`.
     bool bind_structured(const Symbol& whole, const ast::VarDeclarator& var, SourceRange range,
                          std::vector<BStmt>& out);
@@ -179,6 +186,9 @@ private:
     /// Declares a static data member inside its class.
     bool declare_static_member(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
                                std::vector<BStmt>* out);
+    /// `static const long num = Num;` in an instance of a class template (only constants are supported).
+    bool declare_template_constant(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
+                                   const std::string& display);
     /// `int Counter::count = 0;`: defines a static data member outside its class.
     bool define_static_member(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
                               std::vector<BStmt>*& out);
@@ -189,6 +199,12 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
+    /// Declares the destructor that a class without one needs, because of what it holds or of its bases.
+    /// @param record The class.
+    /// @param name   Its name, without `~`.
+    /// @param range  Where the class is written.
+    /// @return The function, whose body is still to be defined; nullopt if the class needs none.
+    std::optional<std::uint32_t> declare_destructor(std::uint32_t record, const std::string& name, SourceRange range);
     /// Whether an argument of `T x(args);` can be the type of a parameter instead.
     [[nodiscard]] bool names_type(const ast::Expr& e) const;
     /// Whether `e` in `T(e)` can be the name of a parameter of type T: `a`, `a[3]`, `f(int)`.
@@ -241,11 +257,17 @@ private:
     AnalysisContext& ctx_;
     /// See global_cleanup().
     std::vector<BStmt> global_cleanup_;
+    /// See member_pointer(): by function.
+    std::map<std::uint32_t, TypeRef> member_pointers_;
+    /// What gives their values to the static constants of class template instances.
+    std::vector<BStmt> template_constants_;
     /// Static data members, by symbol.
     std::map<const Symbol*, StaticMember> statics_;
     /// The player's `main`, if declared.
     std::optional<std::uint32_t> main_;
     bool deduce_next_ = false;  ///< the next define_body deduces its return type
+    /// Hidden variables declared so far: each structured binding has its own, even two that a macro wrote.
+    std::uint32_t hidden_variables_ = 0;
     /// Bodies written for defaulted comparisons (kept: the bound tree points into them).
     std::deque<std::vector<ast::Stmt>> synthesized_;
     const std::vector<TypeRef>* generic_autos_ = nullptr;  ///< types for `auto` parameters being resolved

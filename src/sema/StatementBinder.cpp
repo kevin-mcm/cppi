@@ -307,9 +307,9 @@ void StatementBinder::bind_using(const ast::UsingDecl& u, SourceRange range) {
 
 bool StatementBinder::bind_in_place(const ast::CallExpr& call, SourceRange range, std::vector<BStmt>& out) {
     const bool construct = call.callee == "__cppi_construct" || call.callee == "__cppi_construct_moved";
-    // __cppi_construct(p) value-initializes *p; the others take exactly their arguments.
-    const bool arity = call.callee == "__cppi_construct" ? (call.args.size() == 1 || call.args.size() == 2)
-                                                         : call.args.size() == (construct ? 2U : 1U);
+    // __cppi_construct(p, a, b...) is T(a, b...); the others take exactly their arguments.
+    const bool arity =
+        call.callee == "__cppi_construct" ? !call.args.empty() : call.args.size() == (construct ? 2U : 1U);
     if (ctx_.library_depth == 0 || !call.scope.empty() || !call.template_args.empty() ||
         (!construct && call.callee != "__cppi_destroy") || !arity) {
         return false;
@@ -340,21 +340,19 @@ bool StatementBinder::bind_in_place(const ast::CallExpr& call, SourceRange range
         out.push_back(wrap(range, BUninit{std::move(target), std::max<std::uint32_t>(1, types.cells(type))}));
         return true;
     }
-    if (call.args.size() == 1) {
-        ctx_.initializers->construct(std::move(target), type, {}, range, out);  // value-initialized: T()
-        return true;
-    }
     const std::size_t mark = ctx_.fn->temporaries.size();
-    auto value = ctx_.expressions->bind(call.args.back());
-    if (!value) {
-        drop_temporaries(mark);
-        return true;
+    std::vector<BExprPtr> args;  // none: value-initialized, T()
+    for (auto it = call.args.begin() + 1; it != call.args.end(); ++it) {
+        auto value = ctx_.expressions->bind(*it);
+        if (!value) {
+            drop_temporaries(mark);
+            return true;
+        }
+        if (call.callee == "__cppi_construct_moved" && value->lvalue) {
+            value->expiring = true;  // like std::move(value): T(T&&) if T has one
+        }
+        args.push_back(std::move(value));
     }
-    if (call.callee == "__cppi_construct_moved" && value->lvalue) {
-        value->expiring = true;  // like std::move(value): T(T&&) if T has one
-    }
-    std::vector<BExprPtr> args;
-    args.push_back(std::move(value));
     ctx_.initializers->construct(std::move(target), type, std::move(args), range, out);
     for (auto& cleanup : release_temporaries(mark)) {
         out.push_back(std::move(cleanup));
@@ -804,17 +802,21 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
     const std::size_t mark = fn.temporaries.size();
     BExprPtr value;
     if (s.value) {
-        value = ctx_.expressions->bind_rvalue(*s.value);
-        if (!value) {
-            return;
+        value = ctx_.expressions->bind(*s.value);
+        if (value && !ctx_.types.is_record(value->type)) {
+            value = ctx_.expressions->to_rvalue(std::move(value));
         }
-        if (ctx_.types.is_record(value->type)) {
-            ctx_.report(DiagnosticFactory::unsupported_type(s.value->range, "deducing a class return type"));
+        if (!value) {
             return;
         }
     }
     fn.return_type = value ? value->type : TypeTable::kVoid;
     ctx_.functions[fn.function].return_type = fn.return_type;
+    if (ctx_.types.is_record(fn.return_type)) {
+        fn.result_slot = fn.frame.allocate(1);  // define_body() makes it a parameter
+        return_record(std::move(value), mark, range, out);
+        return;
+    }
     if (value && ctx_.types.is_void(value->type)) {
         // `return say(n);` returns nothing: evaluate the call, then return without a value.
         add_expression(std::exchange(value, nullptr), range, out);
@@ -835,13 +837,38 @@ void StatementBinder::add_return(BExprPtr value, std::size_t mark, SourceRange r
     out.push_back(wrap(range, std::move(r)));
 }
 
+BExprPtr StatementBinder::result_object(SourceRange range) const {
+    const FunctionContext& fn = *ctx_.fn;
+    TypeTable& types = ctx_.types;
+    BVar slot;
+    // Every function returning a record has a result slot.
+    slot.offset = *fn.result_slot;  // NOLINT(bugprone-unchecked-optional-access)
+    auto pointer = ExpressionBinder::make(types.pointer_to(fn.return_type), true, range, slot);
+    BDeref deref;
+    deref.cells = types.cells(fn.return_type);
+    deref.pointer = ExpressionBinder::make(types.pointer_to(fn.return_type), false, range, BLoad{std::move(pointer)});
+    return ExpressionBinder::make(fn.return_type, true, range, std::move(deref));
+}
+
+void StatementBinder::return_record(BExprPtr value, std::size_t mark, SourceRange range, std::vector<BStmt>& out) {
+    const TypeRef ret = ctx_.fn->return_type;
+    // `return local;` moves the local out (it is about to be destroyed).
+    if (const auto* var = std::get_if<BVar>(&value->node);
+        var != nullptr && !var->global && !var->reference && value->type == ret) {
+        value->expiring = true;
+    }
+    if (ctx_.initializers->initialize_from(result_object(range), ret, std::move(value), out)) {
+        add_return(nullptr, mark, range, out);
+    }
+}
+
 void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out) {
     if (ctx_.fn->deduce_return) {
         bind_first_return(s, range, out);
         return;
     }
     TypeTable& types = ctx_.types;
-    FunctionContext& fn = *ctx_.fn;
+    const FunctionContext& fn = *ctx_.fn;
     const FunctionInfo& info = ctx_.functions[fn.function];
     const TypeRef ret = fn.return_type;
     const std::size_t mark = fn.temporaries.size();
@@ -896,31 +923,12 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
     }
     if (types.is_record(ret)) {
         // Construct the result where the caller asked for it.
-        BVar slot;
-        // Every function returning a record has a result slot.
-        slot.offset = *fn.result_slot;  // NOLINT(bugprone-unchecked-optional-access)
-        auto pointer = ExpressionBinder::make(types.pointer_to(ret), true, range, slot);
-        BDeref deref;
-        deref.cells = types.cells(ret);
-        deref.pointer = ExpressionBinder::make(types.pointer_to(ret), false, range, BLoad{std::move(pointer)});
-        auto target = ExpressionBinder::make(ret, true, range, std::move(deref));
-        bool ok = false;
         if (const auto* list = std::get_if<ast::InitList>(&s.value->node)) {
-            ok = ctx_.initializers->initialize_list(std::move(target), ret, *list, s.value->range, out);
-        } else {
-            auto value = ctx_.expressions->bind(*s.value);
-            if (!value) {
-                return;
+            if (ctx_.initializers->initialize_list(result_object(range), ret, *list, s.value->range, out)) {
+                finish(nullptr);
             }
-            // `return local;` moves the local out (it is about to be destroyed).
-            if (const auto* var = std::get_if<BVar>(&value->node);
-                var != nullptr && !var->global && !var->reference && value->type == ret) {
-                value->expiring = true;
-            }
-            ok = ctx_.initializers->initialize_from(std::move(target), ret, std::move(value), out);
-        }
-        if (ok) {
-            finish(nullptr);
+        } else if (auto value = ctx_.expressions->bind(*s.value)) {
+            return_record(std::move(value), mark, range, out);
         }
         return;
     }

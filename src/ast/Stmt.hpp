@@ -149,7 +149,7 @@ struct TemplateParam {
     std::string name;
     /// Where the parameter is written.
     SourceRange range;
-    std::optional<TypeDesc> default_type;  ///< `class U = int`
+    std::optional<TypeDesc> default_type;  ///< `class U = int`, or the value of `int N = 3`
     std::optional<TypeSpec> constraint;    ///< `Number T` (C++20): the concept T must satisfy
 };
 
@@ -172,6 +172,24 @@ struct MethodTemplate {
     FunctionDecl decl;
 };
 
+/// `typedef int Score;` / `using Score = int;`
+struct AliasDecl {
+    /// The alias.
+    std::string name;
+    /// The type it stands for.
+    TypeDesc type;
+};
+
+/// A type named inside a class: `using value_type = T;`.
+struct MemberAlias {
+    /// The name and its type.
+    AliasDecl alias;
+    /// Member access.
+    Access access = Access::Public;
+    /// The whole declaration.
+    SourceRange range;
+};
+
 /// A `struct` or `class` definition (or forward declaration).
 struct RecordDef {
     bool is_class = false;  ///< `class` (private by default) vs `struct`
@@ -181,6 +199,8 @@ struct RecordDef {
     SourceRange name_range;
     /// Base classes, in order.
     std::vector<BaseSpec> bases;
+    /// Types named inside the class, in declaration order.
+    std::vector<MemberAlias> aliases;
     /// Data members, in declaration order.
     std::vector<FieldDecl> fields;
     /// Member functions, constructors and destructor.
@@ -211,14 +231,6 @@ struct EnumDef {
     bool scoped = false;  ///< enum class
     /// Enumerators, in order.
     std::vector<Enumerator> enumerators;
-};
-
-/// `typedef int Score;` / `using Score = int;`
-struct AliasDecl {
-    /// The alias.
-    std::string name;
-    /// The type it stands for.
-    TypeDesc type;
 };
 
 /// `template <typename T> ...` around a function or a struct/class.

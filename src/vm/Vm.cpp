@@ -43,7 +43,8 @@ Vm::Vm(std::shared_ptr<const ProgramData> program, const RunOptions& options)
       budget_(options.budget),
       invoker_(*program_->host),
       memory_(program_->global_cells),
-      pc_(program_->functions.front().entry) {
+      pc_(program_->functions.front().entry),
+      watched_(options_.observer != nullptr) {
     stack_.reserve(program_->max_stack + 8);
     // String literals live in static storage from the start.
     for (const auto& [offset, text] : program_->strings) {
@@ -70,10 +71,14 @@ SourceRange Vm::here() const noexcept {
 }
 
 SourceRange Vm::located(std::size_t pc) const noexcept {
+    return program_->locations[player_pc(pc)];
+}
+
+std::size_t Vm::player_pc(std::size_t pc) const noexcept {
     const auto& locations = program_->locations;
     const std::size_t at = std::min(pc, locations.size() - 1);
-    if (locations[at].begin.line != 0 || frames_.empty()) {
-        return locations[at];
+    if (locations[at].begin.line != 0) {
+        return at;
     }
     // Library code and the member functions the compiler writes (implicit
     // copies, assignments and default constructors) have no locations: report
@@ -82,11 +87,11 @@ SourceRange Vm::located(std::size_t pc) const noexcept {
         if (!program_->functions[frames_[i - 1].function].library) {
             const std::size_t call = std::min<std::size_t>(frames_[i].return_pc - 1, locations.size() - 1);
             if (locations[call].begin.line != 0) {
-                return locations[call];
+                return call;
             }
         }
     }
-    return locations[at];
+    return origin_ != 0 ? origin_ : at;  // a thread starts in the library: that is the line that created it
 }
 
 void Vm::fail(Diagnostic diagnostic) {
@@ -105,14 +110,18 @@ void Vm::stack_underflow() {
 }
 
 VariableInspector Vm::inspector() const {
+    return inspector(frames_, pc_);
+}
+
+VariableInspector Vm::inspector(const std::vector<Frame>& frames, std::size_t pc) const {
     std::vector<VariableInspector::FrameView> views;
-    for (std::size_t i = frames_.size(); i-- > 0;) {
-        const Frame& f = frames_[i];
+    for (std::size_t i = frames.size(); i-- > 0;) {
+        const Frame& f = frames[i];
         if (program_->functions[f.function].library) {
             continue;  // debuggers show the player's code only
         }
         // The innermost frame is where execution is; the others are at their calls.
-        const std::size_t at = i + 1 == frames_.size() ? pc_ : frames_[i + 1].return_pc - 1;
+        const std::size_t at = i + 1 == frames.size() ? pc : frames[i + 1].return_pc - 1;
         views.push_back(VariableInspector::FrameView{
             f.function, f.base, program_->locations[std::min(at, program_->locations.size() - 1)]});
     }
@@ -120,7 +129,15 @@ VariableInspector Vm::inspector() const {
 }
 
 std::optional<std::string> Vm::variable_at(std::uint32_t address) const {
-    return inspector().describe(address);
+    auto name = inspector().describe(address);
+    if (!name && concurrent_) {  // it may be a variable of another thread
+        for (const auto& [id, context] : threads_->contexts) {
+            if (!name) {
+                name = inspector(context.frames, context.pc).describe(address);
+            }
+        }
+    }
+    return name;
 }
 
 std::vector<StackFrame> Vm::call_stack() const {
@@ -180,6 +197,9 @@ void Vm::finish() {
         return;  // the last instruction failed (e.g. a return that underflowed)
     }
     status_ = RunStatus::Completed;
+    if (concurrent_ && threads_->scheduler.threads().size() > 1) {
+        return;  // detached threads end here, in the middle of what they were doing
+    }
     const std::size_t leaks = memory_.live_blocks();
     if (leaks > 0) {
         diagnostics_.push_back(DiagnosticFactory::memory_leak(current_location(), static_cast<std::int64_t>(leaks)));
@@ -218,8 +238,8 @@ RunStatus Vm::step() {
     last_line_ = program_->locations[executed].begin.line;
     execute(ins);
 
-    if (status_ == RunStatus::Running && options_.observer != nullptr) {
-        options_.observer->on_step(program_->locations[executed], budget_.used());
+    if (watched_ && status_ == RunStatus::Running) {
+        after_step(executed);
     }
     return status_;
 }
@@ -868,6 +888,9 @@ void Vm::call(std::uint32_t function, std::uint16_t argc) {
         fail(DiagnosticFactory::stack_overflow(at, static_cast<std::uint32_t>(frames_.size())));
         return;
     }
+    if (concurrent_) {
+        threads_->races.forget(*base, fn.frame_cells);
+    }
     for (std::size_t i = argc; i-- > 0;) {
         const std::int64_t value = pop();
         if (i >= fn.params.size()) {
@@ -932,7 +955,11 @@ void Vm::ret(std::uint16_t argc) {
     const Frame frame = frames_.back();
     frames_.pop_back();
     if (frames_.empty()) {
-        finish();
+        if (concurrent_ && threads_->scheduler.running().id != Scheduler::kMain) {
+            end_thread();
+        } else {
+            finish();
+        }
         return;
     }
     memory_.pop_frame(frame.base);
@@ -1025,6 +1052,30 @@ void Vm::write(std::string_view text) {
     }
 }
 
+std::optional<std::string> Vm::pop_string() {
+    std::int64_t p = pop();
+    std::string text;
+    for (std::size_t i = 0; i < 1U << 16; ++i) {
+        std::int64_t c = 0;
+        if (concurrent_) {
+            track(p, 1, false);
+            if (status_ != RunStatus::Running) {
+                return std::nullopt;
+            }
+        }
+        if (const auto f = memory_.load(p, c); f != Memory::Fault::None) {
+            fault(f, p);
+            return std::nullopt;
+        }
+        if (c == 0) {
+            break;
+        }
+        text.push_back(static_cast<char>(c));
+        p = PackedPointer::with_address(p, PackedPointer::address(p) + 1);
+    }
+    return text;
+}
+
 void Vm::intrinsic(const Instruction& ins) {
     switch (static_cast<sema::Intrinsic>(ins.operand)) {
         case sema::Intrinsic::WriteLong: write(std::to_string(pop())); break;
@@ -1035,24 +1086,11 @@ void Vm::intrinsic(const Instruction& ins) {
             write(std::string_view(&c, 1));
             break;
         }
-        case sema::Intrinsic::WriteString: {
-            std::int64_t p = pop();
-            std::string text;
-            for (std::size_t i = 0; i < 1U << 16; ++i) {
-                std::int64_t c = 0;
-                if (const auto f = memory_.load(p, c); f != Memory::Fault::None) {
-                    fault(f, p);
-                    return;
-                }
-                if (c == 0) {
-                    break;
-                }
-                text.push_back(static_cast<char>(c));
-                p = PackedPointer::with_address(p, PackedPointer::address(p) + 1);
+        case sema::Intrinsic::WriteString:
+            if (const auto text = pop_string()) {
+                write(*text);
             }
-            write(text);
             break;
-        }
         case sema::Intrinsic::CheckIndex: {
             const std::int64_t size = pop();
             const std::int64_t index = pop();
@@ -1072,7 +1110,25 @@ void Vm::intrinsic(const Instruction& ins) {
                 fail(DiagnosticFactory::undefined_behavior(DiagCode::BadAccess, here(), {{"what", "std::expected"}}));
             }
             break;
-        case sema::Intrinsic::Count: break;
+        case sema::Intrinsic::Assert: {
+            const auto condition = pop_string();
+            if (pop() == 0 && condition) {
+                fail(DiagnosticFactory::assertion_failed(here(), *condition));
+            }
+            break;
+        }
+        case sema::Intrinsic::CountAdd: {
+            const std::int64_t change = pop();
+            if (const auto address = pop_object(1)) {
+                if (concurrent_) {  // what was done with the object comes before its end
+                    threads_->races.acquire(*address);
+                    threads_->races.release(*address, RaceDetector::Release::Join);
+                }
+                push(memory_.cell(*address) += change);
+            }
+            break;
+        }
+        default: thread_intrinsic(static_cast<sema::Intrinsic>(ins.operand)); break;
     }
 }
 

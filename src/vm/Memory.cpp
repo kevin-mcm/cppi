@@ -18,6 +18,9 @@ Memory::Memory(std::uint32_t global_cells) : top_(kStackBase + global_cells) {
 }
 
 std::optional<std::uint32_t> Memory::push_frame(std::uint32_t cells) {
+    if (thread_stack_ != nullptr) {
+        return push_thread_frame(cells);
+    }
     const std::uint64_t new_top = std::uint64_t{top_} + cells;
     if (new_top > kHeapBase) {
         return std::nullopt;
@@ -31,6 +34,57 @@ std::optional<std::uint32_t> Memory::push_frame(std::uint32_t cells) {
     std::fill(stack_init_.begin() + static_cast<std::ptrdiff_t>(base),
               stack_init_.begin() + static_cast<std::ptrdiff_t>(top_), std::uint8_t{0});
     return base;
+}
+
+std::optional<std::uint32_t> Memory::push_thread_frame(std::uint32_t cells) {
+    std::vector<std::size_t>& segments = thread_stack_->segments;
+    const auto fits = [&](std::size_t segment) { return blocks_[segment].capacity - blocks_[segment].cells >= cells; };
+    if (segments.empty() || !fits(segments.back())) {
+        const auto free = std::ranges::find_if(free_segments_, fits);
+        if (free != free_segments_.end()) {
+            segments.push_back(*free);
+            *free = free_segments_.back();
+            free_segments_.pop_back();
+        } else {
+            const std::uint32_t size = std::max(cells, kSegmentCells << std::min<std::size_t>(segments.size(), 6));
+            Block segment;
+            segment.capacity = size;
+            const auto added = add_block(size, segment);
+            if (!added) {
+                return std::nullopt;
+            }
+            segments.push_back(*added);
+        }
+    }
+    Block& segment = blocks_[segments.back()];
+    const std::uint32_t base = segment.start + segment.cells;
+    segment.cells += cells;
+    for (std::uint32_t i = 0; i < cells; ++i) {
+        heap_init_[base - kHeapBase + i] = 0;
+    }
+    return base;
+}
+
+void Memory::pop_thread_frame(std::uint32_t base) noexcept {
+    std::vector<std::size_t>& segments = thread_stack_->segments;
+    while (!segments.empty()) {
+        Block& segment = blocks_[segments.back()];
+        if (base >= segment.start && base <= segment.start + segment.capacity) {
+            segment.cells = base - segment.start;
+            return;
+        }
+        segment.cells = 0;
+        free_segments_.push_back(segments.back());
+        segments.pop_back();
+    }
+}
+
+void Memory::free_stack(ThreadStack& stack) {
+    for (const std::size_t segment : stack.segments) {
+        blocks_[segment].cells = 0;
+        free_segments_.push_back(segment);
+    }
+    stack.segments.clear();
 }
 
 std::int64_t& Memory::cell(std::uint32_t address) noexcept {
@@ -151,18 +205,30 @@ Memory::Fault Memory::copy(std::int64_t destination, std::int64_t source, std::u
     return Fault::None;
 }
 
-Memory::Fault Memory::allocate(std::uint32_t cells, bool zero, bool array, std::int64_t& pointer) {
-    const std::uint32_t size = std::max<std::uint32_t>(1, cells);
+std::optional<std::size_t> Memory::add_block(std::uint32_t size, const Block& block) {
     const std::uint64_t start = kHeapBase + heap_.size();
     if (start + size > kHeapLimit) {
-        return Fault::OutOfMemory;
+        return std::nullopt;
     }
     heap_.resize(heap_.size() + size, 0);
-    heap_init_.resize(heap_.size(), zero ? 1 : 0);
-    blocks_.push_back(Block{static_cast<std::uint32_t>(start), cells, array, true});
+    heap_init_.resize(heap_.size(), 0);
+    blocks_.push_back(block);
+    blocks_.back().start = static_cast<std::uint32_t>(start);
     block_index_.emplace(static_cast<std::uint32_t>(start), blocks_.size() - 1);
-    pointer = PackedPointer::pack(static_cast<std::uint32_t>(start), static_cast<std::uint32_t>(start),
-                                  static_cast<std::uint32_t>(start + cells));
+    return blocks_.size() - 1;
+}
+
+Memory::Fault Memory::allocate(std::uint32_t cells, bool zero, bool array, std::int64_t& pointer) {
+    const auto added = add_block(std::max<std::uint32_t>(1, cells), Block{0, cells, array, true, 0});
+    if (!added) {
+        return Fault::OutOfMemory;
+    }
+    const std::uint32_t start = blocks_[*added].start;
+    if (zero) {
+        std::fill(heap_init_.begin() + static_cast<std::ptrdiff_t>(start - kHeapBase), heap_init_.end(),
+                  std::uint8_t{1});
+    }
+    pointer = PackedPointer::pack(start, start, start + cells);
     return Fault::None;
 }
 
@@ -175,6 +241,9 @@ Memory::Fault Memory::release(std::uint32_t address, bool array) {
         return Fault::InvalidDelete;
     }
     Block& b = blocks_[it->second];
+    if (b.capacity != 0) {
+        return Fault::InvalidDelete;  // a variable of a thread
+    }
     if (!b.alive) {
         return Fault::DoubleFree;
     }
@@ -187,7 +256,7 @@ Memory::Fault Memory::release(std::uint32_t address, bool array) {
 
 std::optional<std::uint32_t> Memory::block_cells(std::uint32_t address) const {
     auto it = block_index_.find(address);
-    if (it == block_index_.end() || !blocks_[it->second].alive) {
+    if (it == block_index_.end() || !blocks_[it->second].alive || blocks_[it->second].capacity != 0) {
         return std::nullopt;
     }
     return blocks_[it->second].cells;
@@ -195,7 +264,7 @@ std::optional<std::uint32_t> Memory::block_cells(std::uint32_t address) const {
 
 std::size_t Memory::live_blocks() const noexcept {
     return static_cast<std::size_t>(
-        std::count_if(blocks_.begin(), blocks_.end(), [](const Block& b) { return b.alive; }));
+        std::count_if(blocks_.begin(), blocks_.end(), [](const Block& b) { return b.alive && b.capacity == 0; }));
 }
 
 }  // namespace cppi::detail

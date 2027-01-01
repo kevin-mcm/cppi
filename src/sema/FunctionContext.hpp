@@ -11,8 +11,15 @@
 #include "sema/TypeTable.hpp"
 
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <vector>
+
+namespace cppi::ast {
+
+struct LambdaExpr;
+
+}  // namespace cppi::ast
 
 namespace cppi::sema {
 
@@ -43,6 +50,11 @@ struct FunctionContext {
     };
     /// Pending temporaries of the current full-expression.
     std::vector<Temporary> temporaries;
+
+    /// The arguments being bound are only for deducing a class (`Guard g([] { ... });`): they are bound again later.
+    bool deducing = false;
+    /// The classes of their lambdas, which have to be the same then.
+    std::map<const ast::LambdaExpr*, TypeRef> deduced_lambdas;
 };
 
 }  // namespace cppi::sema

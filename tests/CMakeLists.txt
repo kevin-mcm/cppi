@@ -11,12 +11,14 @@ add_executable(
   unit/FeaturesTest.cpp
   unit/HostRegistryTest.cpp
   unit/ParserTest.cpp
+  unit/PreprocessorTest.cpp
   unit/CompileTest.cpp
   unit/VmTest.cpp
   unit/LanguageTest.cpp
   unit/DebuggerTest.cpp
   unit/ModernTest.cpp
   unit/CompletenessTest.cpp
+  unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp
   unit/DiagnosticsTest.cpp
   unit/NumberFormatTest.cpp)

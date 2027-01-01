@@ -45,6 +45,8 @@ struct TypeSpec {
     SourceRange range;
     /// `const` given.
     bool is_const = false;
+    /// `mutable` given (only fields): it can change in a const object.
+    bool is_mutable = false;
     /// `static` given.
     bool is_static = false;
     /// `constexpr` given.
@@ -91,6 +93,9 @@ struct TypeDesc {
     /// A non-type template argument written as an expression (`3` in
     /// `std::array<int, 3>`); `spec` is then empty.
     std::shared_ptr<Expr> value;
+    /// A template argument that reads as a type and as an expression (`twice(N)`
+    /// in `Box<twice(N)>`): the expression, for a parameter that takes a value.
+    std::shared_ptr<Expr> value_reading;
 };
 
 // --- Operators ------------------------------------------------------------------

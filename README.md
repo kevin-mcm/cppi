@@ -4,7 +4,7 @@ Embeddable interpreter for a **subset of C++ that unlocks in stages**, designed 
 
 `cppi` knows nothing about the game. The game (the *host*) registers its functions (`move`, `harvest`...) and the interpreter only invokes them, counts operations, and returns diagnostics as **codes with data**, so the game can show them in the player's language.
 
-> **Status:** phases 1–5 done, plus C++11/14/17 and C++20 concepts. The player can write procedural C++ (variables, operators, control flow, functions, recursion, arrays, pointers, references, `struct`, `enum`, `switch`), object-oriented C++ (classes, constructors and destructors, static members, operator overloading, single, multiple and virtual inheritance, virtual functions), exceptions, templates (with member templates and defaults), and modern C++ (`auto`, lambdas including generic ones, range-for, rvalue references and `std::move`, `constexpr` functions, structured bindings, `if constexpr`, concepts). Every integer type is supported, `unsigned` included. A small standard library is included: `std::cout`, `std::string`, `std::vector`, `std::map`, `std::pair`, `std::sort` and other algorithms, `std::unique_ptr`, `std::shared_ptr`, `std::optional`, `std::variant`, the standard exceptions and concepts. Undefined behavior (overflow, out-of-bounds access, uninitialized reads, dangling pointers...) stops the program with an explanation instead of crashing. There is a debugger API (breakpoints, stepping by line, variables per frame). Anything not supported yet is recognized and explained ("loops are not unlocked yet", "lambdas require C++11", "macros are not implemented yet"). See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** phases 1–5 done, plus C++11/14/17 and C++20 concepts. The player can write procedural C++ (variables, operators, control flow, functions, recursion, arrays, pointers, references, `struct`, `enum`, `switch`), object-oriented C++ (classes, constructors and destructors, static members, operator overloading, single, multiple and virtual inheritance, virtual functions), exceptions, templates (with member templates and defaults), and modern C++ (`auto`, lambdas including generic ones, range-for, rvalue references and `std::move`, `constexpr` functions, structured bindings, `if constexpr`, concepts). Programs can use the preprocessor (macros, `#if`, `assert`) and threads (`std::thread`, mutexes, atomics), which take turns so that every run is the same. Every integer type is supported, `unsigned` included. A small standard library is included: `std::cout`, `std::string`, `std::vector`, `std::map`, `std::pair`, `std::sort` and other algorithms, `std::unique_ptr`, `std::shared_ptr`, `std::optional`, `std::variant`, the standard exceptions and concepts. Undefined behavior (overflow, out-of-bounds access, uninitialized reads, dangling pointers, data races...) stops the program with an explanation instead of crashing, and so does a deadlock. There is a debugger API (breakpoints, stepping by line, variables per frame). Anything not supported yet is recognized and explained ("loops are not unlocked yet", "lambdas require C++11", "coroutines are not available yet"). See [docs/roadmap.md](docs/roadmap.md).
 
 ## Example
 
@@ -68,6 +68,7 @@ Try a program with the console tool:
 ./build/Debug/tools/cppi-run/cppi-run --trace --budget 30 examples/levels/06-budget.cpp
 ./build/Debug/tools/cppi-run/cppi-run --std c++11 examples/levels/10-classes.cpp
 ./build/Debug/tools/cppi-run/cppi-run --lang es examples/levels/09-undefined-behavior.cpp
+./build/Debug/tools/cppi-run/cppi-run --std c++11 examples/levels/17-data-race.cpp
 ```
 
 Useful build options:
@@ -87,7 +88,7 @@ Benchmarks: `conan install . -s build_type=Release -o "&:with_benchmarks=True" .
 ```python
 # the game's conanfile.py
 def requirements(self):
-    self.requires("cppi/1.0.1")
+    self.requires("cppi/1.1.0")
 ```
 
 ```cmake

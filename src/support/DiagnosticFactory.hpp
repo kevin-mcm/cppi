@@ -34,6 +34,25 @@ public:
                                                   std::uint32_t line_end = 0);
     /// DiagCode::NestingTooDeep (E0102); args: limit.
     [[nodiscard]] static Diagnostic nesting_too_deep(SourceRange range, std::uint32_t limit);
+    /// DiagCode::UnknownDirective (E0103); args: name, [suggestion].
+    [[nodiscard]] static Diagnostic unknown_directive(SourceRange range, const std::string& name,
+                                                      const std::optional<std::string>& suggestion);
+    /// DiagCode::InvalidDirective (E0104); args: directive.
+    [[nodiscard]] static Diagnostic invalid_directive(SourceRange range, std::string_view directive);
+    /// DiagCode::UnterminatedConditional (E0105); args: directive.
+    [[nodiscard]] static Diagnostic unterminated_conditional(SourceRange range, std::string_view directive);
+    /// DiagCode::UnmatchedDirective (E0106); args: directive.
+    [[nodiscard]] static Diagnostic unmatched_directive(SourceRange range, std::string_view directive);
+    /// DiagCode::UnclosedMacroCall (E0107); args: macro.
+    [[nodiscard]] static Diagnostic unclosed_macro_call(SourceRange range, std::string_view macro);
+    /// DiagCode::DirectiveMessage (E0108); args: [message].
+    [[nodiscard]] static Diagnostic directive_message(SourceRange range, std::string_view message, Severity severity);
+    /// DiagCode::InvalidPaste (E0109); args: left, right.
+    [[nodiscard]] static Diagnostic invalid_paste(SourceRange range, std::string_view left, std::string_view right);
+    /// DiagCode::ExpansionTooLarge (E0110); args: limit.
+    [[nodiscard]] static Diagnostic expansion_too_large(SourceRange range, std::uint32_t limit);
+    /// DiagCode::ExpandedFrom (E0111); note; args: macro, text.
+    [[nodiscard]] static Diagnostic expanded_from(SourceRange range, std::string_view macro, std::string_view text);
 
     // --- 2xx semantic -----------------------------------------------------
     /// DiagCode::UnknownFunction (E0200); args: name, [suggestion].
@@ -159,6 +178,15 @@ public:
     [[nodiscard]] static Diagnostic no_active_exception(SourceRange range);
     /// DiagCode::InternalError (E0407); args: what (a bug in cppi, not in the program).
     [[nodiscard]] static Diagnostic internal_error(SourceRange range, std::string_view what);
+    /// DiagCode::AssertionFailed (E0408); args: condition (that of an `assert`).
+    [[nodiscard]] static Diagnostic assertion_failed(SourceRange range, std::string_view condition);
+    /// DiagCode::Deadlock (E0409); args: none.
+    [[nodiscard]] static Diagnostic deadlock(SourceRange range);
+    /// DiagCode::WaitingThread (E0410); note; args: thread and `what` it waits for: [name, owner] of a lock,
+    /// [target] (a thread that must end) or [condition] (a condition variable).
+    [[nodiscard]] static Diagnostic waiting_thread(SourceRange range, std::uint32_t thread, std::vector<DiagArg> what);
+    /// DiagCode::ThreadNotJoined (E0411); args: none.
+    [[nodiscard]] static Diagnostic thread_not_joined(SourceRange range);
     /// DiagCode::ConstraintsNotSatisfied (E0238); args: function, [constraint] (C++20 concepts).
     [[nodiscard]] static Diagnostic constraints_not_satisfied(SourceRange range, std::string_view function,
                                                               std::optional<std::string> constraint);
@@ -191,6 +219,11 @@ public:
     [[nodiscard]] static Diagnostic invalid_shift(SourceRange range, std::int64_t amount);
     /// DiagCode::MemoryLeak (E0510); warning; args: count.
     [[nodiscard]] static Diagnostic memory_leak(SourceRange range, std::int64_t count);
+    /// DiagCode::DataRace (E0514); args: [name] (of the variable), thread, other.
+    [[nodiscard]] static Diagnostic data_race(SourceRange range, std::optional<std::string> name, std::uint32_t thread,
+                                              std::uint32_t other);
+    /// DiagCode::RacingAccess (E0515); note; args: thread.
+    [[nodiscard]] static Diagnostic racing_access(SourceRange range, std::uint32_t thread);
 };
 
 }  // namespace cppi::detail

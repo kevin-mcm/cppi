@@ -19,6 +19,8 @@
 #include "vm/HostCallInvoker.hpp"
 #include "vm/Memory.hpp"
 #include "vm/OperationBudget.hpp"
+#include "vm/RaceDetector.hpp"
+#include "vm/Scheduler.hpp"
 #include "vm/VariableInspector.hpp"
 
 #include <cppi/Diagnostic.hpp>
@@ -31,11 +33,18 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
 #include <vector>
+
+namespace cppi::sema {
+
+enum class Intrinsic : std::uint8_t;
+
+}  // namespace cppi::sema
 
 namespace cppi::detail {
 
@@ -109,6 +118,8 @@ private:
     void call_host(const Instruction& ins);
     /// Runs a native helper of the standard library prelude.
     void intrinsic(const Instruction& ins);
+    /// Pops a pointer and reads the C string there; nullopt if it is not valid, once reported.
+    [[nodiscard]] std::optional<std::string> pop_string();
     /// Appends `text` to the output and notifies the observer.
     void write(std::string_view text);
     /// Calls player function `function` with `argc` arguments from the stack.
@@ -128,11 +139,15 @@ private:
     [[nodiscard]] std::optional<std::string> variable_at(std::uint32_t address) const;
     /// An inspector over the current frames.
     [[nodiscard]] VariableInspector inspector() const;
+    /// An inspector over the calls `frames`, the innermost of them at the instruction `pc`.
+    [[nodiscard]] VariableInspector inspector(const std::vector<Frame>& frames, std::size_t pc) const;
     /// Where the player's code is: inside the standard library, the call site.
     [[nodiscard]] SourceRange here() const noexcept;
     /// The location of the instruction at `pc`, or, if it has none (library
     /// and implicit member functions), of the innermost call from player code.
     [[nodiscard]] SourceRange located(std::size_t pc) const noexcept;
+    /// The instruction whose location is located(pc).
+    [[nodiscard]] std::size_t player_pc(std::size_t pc) const noexcept;
     /// Executes an arithmetic instruction, checking for undefined behavior.
     void arithmetic(const Instruction& ins);
     // Exceptions
@@ -202,6 +217,8 @@ private:
     /// Text printed.
     std::string output_;
     std::uint32_t last_line_ = 0;  ///< line of the last executed instruction
+    /// The player's instruction that started this thread; 0 in the main one.
+    std::size_t origin_ = 0;
 
     /// A scope that wants to know about exceptions unwinding through it.
     struct Handler {
@@ -223,6 +240,92 @@ private:
     std::vector<Handler> handlers_;
     std::optional<Exception> in_flight_;  ///< being thrown, looking for a handler
     std::vector<Exception> caught_;       ///< being handled, innermost last
+
+    // Threads (VmThreads.cpp). The members above belong to the thread that is
+    // running; the others wait in a Context.
+
+    /// What a thread leaves behind while the others run.
+    struct Context {
+        /// Its operand stack.
+        std::vector<std::int64_t> stack;
+        /// Its active calls.
+        std::vector<Frame> frames;
+        /// Its next instruction.
+        std::size_t pc = 0;
+        /// The line of the last one.
+        std::uint32_t last_line = 0;
+        /// Its exception handlers in scope.
+        std::vector<Handler> handlers;
+        /// The exception that it is throwing.
+        std::optional<Exception> in_flight;
+        /// The ones that it is handling.
+        std::vector<Exception> caught;
+        /// The variables of its calls; the main thread's are in the memory's own stack.
+        Memory::ThreadStack cells;
+        /// The player's instruction that started it.
+        std::size_t origin = 0;
+    };
+    /// What a run needs once it uses threads, locks or the clock.
+    struct Threads {
+        /// The threads and their turns.
+        Scheduler scheduler;
+        /// Who used each cell.
+        RaceDetector races;
+        /// The threads that are not running; the one that runs has an entry too, for its `cells`.
+        std::map<std::uint32_t, Context> contexts;
+        /// Time that the program slept while main was alone: then its instructions are its clock.
+        std::int64_t slept = 0;
+        /// An atomic operation is under way: its accesses cannot race.
+        bool atomic = false;
+        /// A thread was detached: nothing says that what it did comes before the rest.
+        bool detached = false;
+    };
+
+    /// The threads of this run.
+    [[nodiscard]] Threads& threads();
+    /// What a program without threads does not need, after the instruction `executed`.
+    void after_step(std::size_t executed);
+    /// Runs the part of the library that handles threads, locks and time.
+    void thread_intrinsic(sema::Intrinsic which);
+    /// Starts or stops taking turns and looking for data races.
+    void set_concurrent(bool concurrent);
+    /// Stops being concurrent if main is alone and comes after all that the others did.
+    void check_alone();
+    /// Time that the instructions so far took while main was alone.
+    [[nodiscard]] std::int64_t elapsed() const noexcept {
+        return static_cast<std::int64_t>(budget_.used()) * Scheduler::kInstruction;
+    }
+    /// __cppi_thread_start().
+    void start_thread();
+    /// The running thread has returned from its first function.
+    void end_thread();
+    /// Gives the turn to the next thread, or stops the run if none can go on.
+    void switch_thread();
+    /// Exchanges the running thread's state with the one in `context`.
+    void exchange(Context& context) noexcept;
+    /// The running thread can go on: what it waited for, and its result.
+    void finish_wait();
+    /// The lock whose state is at `address`; nullopt if there is no object there.
+    [[nodiscard]] std::optional<Scheduler::LockCells> lock_at(std::uint32_t address);
+    /// Pops a pointer to an object of `cells` cells of the library; nullopt if it is not valid, once reported.
+    [[nodiscard]] std::optional<std::uint32_t> pop_object(std::uint32_t cells);
+    /// Every thread that is left waits: explains for what.
+    void report_deadlock();
+    /// Where thread `id`, which is waiting, stopped.
+    [[nodiscard]] SourceRange waiting_at(std::uint32_t id);
+    /// Checks the accesses that `ins`, the next instruction, is about to make.
+    void track(const Instruction& ins);
+    /// Checks an access to `cells` cells through `pointer`, if they can be used.
+    void track(std::int64_t pointer, std::uint32_t cells, bool write);
+    /// Checks an access to `cells` cells from `address` on.
+    void track_cells(std::uint32_t address, std::uint32_t cells, bool write);
+
+    /// Null until the program uses threads, locks or the clock.
+    std::unique_ptr<Threads> threads_;
+    /// There is more than one thread, or main may race with what a detached one did.
+    bool concurrent_ = false;
+    /// Something looks at every step: an observer, or the threads.
+    bool watched_ = false;
 };
 
 }  // namespace cppi::detail

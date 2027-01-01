@@ -7,7 +7,7 @@ This guide describes how a game (for example, a Godot project with GDExtension) 
 ```python
 # conanfile.py of the game's native module
 def requirements(self):
-    self.requires("cppi/1.0.1")
+    self.requires("cppi/1.1.0")
 ```
 
 For mobile, use the profiles in `conan/profiles/` as a base (`android-arm64`, `ios-arm64`). They disable `cppi-run`, which makes no sense on a phone.
@@ -128,7 +128,10 @@ execution.run();         // continue to the next breakpoint or the end
 - `function` is `"<script>"` for the loose top-level statements.
 - `Variable::children` holds array elements and class members, so they can be shown as a tree.
 - The standard library is invisible: its frames are not listed and stepping never stops inside it.
+- In a program with threads, `call_stack()` is that of the one whose turn it is, and `step_line()` follows the turns from one to another.
 
 ## 7. Threads
+
+The threads of the player's program are not threads of the game: they take turns inside `run()` or `step()`, so they ask nothing of it, and host functions are called one at a time. They all spend from the same budget.
 
 Compile on whichever thread you prefer; a `Program` can run from several threads, and `ProgramCache` is thread-safe. Each `Execution` belongs to one thread, and host functions run on the thread that calls `run()` or `step()`.

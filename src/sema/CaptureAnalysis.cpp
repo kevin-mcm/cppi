@@ -111,17 +111,23 @@ void CaptureAnalysis::statement(const ast::Stmt& s, std::set<std::string>& out) 
             }
         }
     };
+    auto variables = [&](const ast::DeclStmt& d) {
+        for (const auto& v : d.vars) {
+            expr(v.init);
+            for (const auto& a : v.args) {
+                expression(a, out);
+            }
+            for (const auto& part : v.declarator.parts) {
+                expr(part.size);
+            }
+        }
+    };
     std::visit(detail::Overloaded{
                    [&](const ast::ExprStmt& e) { expression(e.expr, out); },
-                   [&](const ast::DeclStmt& d) {
-                       for (const auto& v : d.vars) {
-                           expr(v.init);
-                           for (const auto& a : v.args) {
-                               expression(a, out);
-                           }
-                           for (const auto& part : v.declarator.parts) {
-                               expr(part.size);
-                           }
+                   variables,
+                   [&](const ast::FunctionDef& f) {  // `Guard lock(m);` reads like a function too
+                       if (f.decl.object_reading) {
+                           variables(*f.decl.object_reading);
                        }
                    },
                    [&](const ast::Block& b) {

@@ -84,10 +84,11 @@ public:
         return stack_.back()->kind() == Scope::Kind::Global || stack_.back()->kind() == Scope::Kind::Namespace;
     }
 
-    /// Innermost declaration of `name` (namespaces opened with `using` included).
+    /// Innermost declaration of `name` (namespaces opened with `using` included: what a function
+    /// finds in its own ones and in the ones around it adds up).
     [[nodiscard]] Symbol* lookup(std::string_view name);
-    /// Like lookup(), but only function and block scopes (class members come
-    /// between local and namespace names).
+    /// Like lookup(), but only what function and block scopes declare: class members come
+    /// between local names and those of namespaces, also of the ones that a block uses.
     [[nodiscard]] Symbol* lookup_local(std::string_view name);
     /// `a::b::name`: `scope` names namespaces or classes (their static members).
     [[nodiscard]] Symbol* lookup_qualified(const std::vector<std::string>& scope, std::string_view name);
@@ -96,6 +97,10 @@ public:
 
     /// The current chain of scopes (to come back to it later).
     [[nodiscard]] std::vector<Scope*> snapshot() const { return stack_; }
+    /// The current chain of scopes, for after they close: function and block scopes die
+    /// with the code being bound (a class template's parameters live in one), so their
+    /// types, templates, constants and `using namespace` are kept in scopes that last.
+    [[nodiscard]] std::vector<Scope*> lasting();
     /// Makes only `chain` visible (templates are instantiated where they were
     /// declared, not where they are used); returns what was visible before.
     [[nodiscard]] std::vector<Scope*> isolate(std::vector<Scope*> chain) {
@@ -113,11 +118,17 @@ public:
     [[nodiscard]] std::optional<std::string> qualified_name(std::string_view name, bool (*filter)(const Symbol&)) const;
 
 private:
-    /// `name` declared in `scope` or in a namespace it uses.
-    [[nodiscard]] static Symbol* find_in(Scope& scope, std::string_view name);
+    /// `name` declared in `scope`, or in the namespaces it uses, or in the ones that those use...
+    [[nodiscard]] Symbol* find_in(Scope& scope, std::string_view name, int depth = 0);
+    /// What a name found in two namespaces in use means: functions add up as overloads, and of
+    /// anything else the first one counts. Either can be null.
+    [[nodiscard]] Symbol* add_up(Symbol* first, Symbol* second);
+    /// Longest chain of `using namespace` that is followed (two namespaces can use each other).
+    static constexpr int kMaxUsings = 8;
 
     std::deque<Scope> owned_;       // global, function and block scopes (stack discipline)
     std::deque<Scope> namespaces_;  // persistent
+    std::deque<Symbol> added_up_;   // what add_up() makes
     /// Visible scopes, outermost first.
     std::vector<Scope*> stack_;
 };

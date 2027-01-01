@@ -2,16 +2,18 @@
 
 ## Overview
 
-`cppi` is a small compiler followed by a virtual machine. Player code goes through four stages, each with a single responsibility and its own data as the boundary:
+`cppi` is a small compiler followed by a virtual machine. Player code goes through five stages, each with a single responsibility and its own data as the boundary:
 
 ```mermaid
 flowchart LR
-    A["Player code<br/>(text)"] --> B["Parser<br/>src/parse"]
+    A["Player code<br/>(text)"] --> P["Preprocessor<br/>src/parse"]
+    P -- "Text without macros<br/>(and where each part comes from)" --> B["Parser<br/>src/parse"]
     B -- "Own AST" --> C["Semantic analysis<br/>src/sema"]
     C -- "Bound tree<br/>(types and functions resolved)" --> D["Generator<br/>src/codegen"]
     D -- "Program<br/>(immutable bytecode)" --> E["Virtual machine<br/>src/vm"]
     E -- "HostCall" --> F["Game (host)<br/>move, harvest..."]
-    B -. "1xx diagnostics" .-> G["Diagnostic<br/>code + arguments"]
+    P -. "1xx diagnostics" .-> G["Diagnostic<br/>code + arguments"]
+    B -. "1xx diagnostics" .-> G
     C -. "2xx / 3xx diagnostics" .-> G
     E -. "4xx / 5xx diagnostics" .-> G
     L["Standard library prelude<br/>src/library (C++ source)"] -- "parsed once per thread" --> C
@@ -19,7 +21,8 @@ flowchart LR
 
 | Stage | Input | Output | Can fail with |
 |---|---|---|---|
-| Parser | text | `ast::TranslationUnit` | syntax errors (1xx) |
+| Preprocessor | text | text with its macros replaced + `SourceMap` | mistakes in directives and macros (1xx) |
+| Parser | that text | `ast::TranslationUnit` | syntax errors (1xx) |
 | Analysis | AST + prelude AST + `HostRegistry` + `Options` | `sema::BoundProgram` | names, types (2xx), features (3xx) |
 | Generator | bound tree | `ProgramData` (bytecode) | never: everything was validated before |
 | VM | `Program` + `RunOptions` | `RunResult` | budget, host error, resource limits (4xx), undefined behavior (5xx) |
@@ -32,7 +35,7 @@ Compiling and running are separate on purpose: the game compiles once when the p
 include/cppi/   ← public API: includes nothing from tree-sitter or src/
 src/api/        ← implementation of the public classes (Interpreter, Execution, Program)
 src/pipeline/   ← CompilerPipeline: chains parse → sema → codegen
-src/support/    ← shared building blocks: HostRegistry, features, DiagnosticFactory
+src/support/    ← shared building blocks: HostRegistry, features, DiagnosticFactory, NameSuggester ("did you mean...?")
 src/ast/        ← AST node types (plain data)
 src/parse/      ← the only module that knows about tree-sitter
 src/sema/       ← depends on the AST and the public API
@@ -52,7 +55,7 @@ Every class lives in its own file named after it (`FeatureGate.hpp` / `FeatureGa
 | Pattern | Where | Why |
 |---|---|---|
 | **Facade** | `cppi::Interpreter` | The game uses a single class for the whole pipeline. |
-| **Pipeline** | `detail::CompilerPipeline` | Parse → analyze → generate, each stage with its own data as the boundary; stops at the first stage with errors. |
+| **Pipeline** | `detail::CompilerPipeline` | Preprocess → parse → analyze → generate, each stage with its own data as the boundary; stops at the first stage with errors. |
 | **Adapter** | `parse::TreeConverter`, `cppi_run::FarmHostBindings` | Translates tree-sitter's concrete tree into our AST, isolating the dependency; exposes the farm to player code without the farm knowing about cppi. |
 | **Factory** | `detail::DiagnosticFactory`, `cppi_run::MessageCatalog::create` | Diagnostic arguments (a public contract) are spelled in one place; the right catalog is chosen per language. |
 | **Builder (fluent)** | `FunctionBuilder`, via `HostRegistry::function("move").param(...).cost(5).bind(...)` | Registering functions reads like a signature and is hard to misuse. |
@@ -63,6 +66,19 @@ Every class lives in its own file named after it (`FeatureGate.hpp` / `FeatureGa
 | **Command** | The bytecode (`Instruction`) | Each instruction is a serializable command, executable step by step. |
 | **Pimpl / opaque type** | `Program` → `ProgramData`, `Execution` → `Vm` | Stable public headers, internal details free to change. |
 | **Shared immutability** | `Program` uses `shared_ptr<const ProgramData>` | Copying is cheap and thread-safe. |
+
+### Preprocessor, split by responsibility
+
+| Class | Responsibility |
+|---|---|
+| `Preprocessor` | The directives, and which code `#if` leaves out. Each line of its result is the same line of the program. |
+| `PpLexer` | Cuts the text into preprocessing tokens. |
+| `MacroExpander` | Replaces the macros: arguments, `#`, `##`, `__VA_ARGS__` and `__VA_OPT__`. |
+| `ConditionEvaluator` | The conditions of `#if`. |
+| `SourceMap` | Which column of the program each part of the result comes from, and which macro wrote it. |
+| `library::Headers` | The standard headers and the macros that each one brings. |
+
+See [ADR 0012](adr/0012-preprocessor.md).
 
 ### Semantic analysis, split by responsibility
 
@@ -83,11 +99,10 @@ Every class lives in its own file named after it (`FeatureGate.hpp` / `FeatureGa
 | `CaptureAnalysis` | Which variables a lambda with `[=]`/`[&]` captures. |
 | `FeatureGate` | Decides if a feature is usable and explains why not. |
 | `ImplicitConversions` | Standard conversions between scalar types, with constant folding. |
-| `NameSuggester` | "Did you mean ...?" by edit distance. |
 
 Code generation starts with `Reachability`: only functions reachable from the script (directly or through a virtual table) are generated, so the prelude adds no bytecode the program does not use.
 
-The VM is split the same way: `Vm` dispatches instructions, `Memory` owns the checked cells, `OperationBudget` charges operations, `HostCallInvoker` contains host exceptions and signature violations, and `VariableInspector` renders variables for debuggers.
+The VM is split the same way: `Vm` dispatches instructions, `Memory` owns the checked cells, `OperationBudget` charges operations, `HostCallInvoker` contains host exceptions and signature violations, and `VariableInspector` renders variables for debuggers. With threads, `Scheduler` decides whose turn it is and who waits for what, and `RaceDetector` finds the accesses that nothing puts in order.
 
 ## Diagnostics: data, not text
 
@@ -111,7 +126,9 @@ The parser does not fail on valid code that cannot run yet. Instead, it records 
 
 ## The standard library prelude
 
-`std::vector`, `std::string`, `std::map`, smart pointers, `std::optional` and the algorithms are written in the cppi subset of C++ (`src/library/Prelude.cpp`) and compiled together with the player's code. The prelude is parsed once per thread and bound under a `LibraryScope`: its features are never gated (a C++98 level can use `std::vector` even though the vector uses templates internally), and any error inside it is reported at the player's call site. A few operations that cannot be written in C++ (printing, index checks) are VM *intrinsics*. See [ADR 0008](adr/0008-standard-library-prelude.md).
+`std::vector`, `std::string`, `std::map`, smart pointers, `std::optional` and the algorithms are written in the cppi subset of C++ (`src/library/Prelude.cpp`) and compiled together with the player's code. The prelude is parsed once per thread and bound under a `LibraryScope`: its features are never gated (a C++98 level can use `std::vector` even though the vector uses templates internally), and any error inside it is reported at the player's call site. A few operations that cannot be written in C++ (printing, index checks, starting a thread) are VM *intrinsics*. See [ADR 0008](adr/0008-standard-library-prelude.md).
+
+Threads, locks, atomics and `<chrono>` are in a second part (`src/library/Concurrency.cpp`), which is parsed and bound only if the program names something of it.
 
 ## Memory model
 
@@ -142,6 +159,7 @@ The body of a template function is bound only when something uses it, so a trial
 - **Undefined behavior** stops the run with status `RuntimeError` and a 5xx diagnostic at the exact line; recursion deeper than `RunOptions::max_call_depth` is E0402.
 - **Debugging**: breakpoints by line, `step_line()`, and the call stack with every frame's variables. Locations inside the standard library are attributed to the player's call, and library frames are hidden.
 - **Host errors**: `HostCall::fail(code, detail)` stops the program with a diagnostic. Host exceptions and return values of the wrong type are also contained (they never break the game).
+- **Threads** take turns on the real thread that runs the program, each with its frames and its segment of the stack. A clock for each one decides the order, so every run is the same (see [ADR 0013](adr/0013-threads-by-turns.md)).
 - **Step by step**: `Execution::step()` runs one instruction; ideal for animating one tick per frame or for a visual debugger.
 
 ## Operations

@@ -1,0 +1,9 @@
+examples/levels/18-deadlock.cpp:18:33: error E0409: Deadlock: every thread is waiting and none can go on
+  18 |     std::lock_guard<std::mutex> second(barn);
+     |                                 ^~~~~~~~~~~~
+examples/levels/18-deadlock.cpp:18:33: note E0410: Thread 1 waits here for 'barn', which thread 2 holds
+  18 |     std::lock_guard<std::mutex> second(barn);
+     |                                 ^~~~~~~~~~~~
+examples/levels/18-deadlock.cpp:12:33: note E0410: Thread 2 waits here for 'mill', which thread 1 holds
+  12 |     std::lock_guard<std::mutex> second(mill);
+     |                                 ^~~~~~~~~~~~

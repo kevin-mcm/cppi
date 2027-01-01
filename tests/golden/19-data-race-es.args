@@ -1,0 +1,5 @@
+--std
+c++11
+--lang
+es
+examples/levels/17-data-race.cpp

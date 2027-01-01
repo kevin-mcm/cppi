@@ -20,10 +20,26 @@
 
 #include <iterator>
 #include <utility>
+#include <vector>
 
 namespace cppi::sema {
 
-AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::TranslationUnit* prelude) const {
+namespace {
+
+/// `symbol` came with the standard `since` and, if it is a namespace, so did all that is in it.
+void date(Symbol& symbol, std::optional<Standard> since) {
+    symbol.since = since;
+    if (symbol.kind == SymbolKind::Namespace) {
+        for (const auto& entry : symbol.scope->symbols()) {
+            date(*symbol.scope->find(entry.first), since);
+        }
+    }
+}
+
+}  // namespace
+
+AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
+                                 const std::vector<const ast::TranslationUnit*>& library) const {
     AnalysisResult result;
     AnalysisContext ctx(host_, options_, result.diagnostics);
 
@@ -60,16 +76,23 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::Tr
 
     BBlock body;
     std::vector<BStmt>* out = &body.statements;
-    if (prelude != nullptr) {
-        const LibraryScope library(ctx, SourceRange{});
-        for (const auto& statement : prelude->statements) {
-            statements.bind(statement, out);
+    if (!library.empty()) {
+        const LibraryScope scope(ctx, SourceRange{});
+        for (const ast::TranslationUnit* part : library) {
+            for (const auto& statement : part->statements) {
+                statements.bind(statement, out);
+            }
+        }
+        for (std::vector<BStmt>* const setup : {&body.statements, &declarations.global_cleanup()}) {
+            for (BStmt& statement : *setup) {
+                statement.library = true;
+            }
         }
         // Library names newer than C++98 remember their standard (E0304).
         if (Scope* std_scope = ctx.symbols.find_namespace({"std"})) {
             for (const std::string& name : library::names()) {
                 if (Symbol* symbol = std_scope->find(name)) {
-                    symbol->since = library::standard_of(name);
+                    date(*symbol, library::standard_of(name));
                 }
             }
         }

@@ -24,12 +24,20 @@ target_sources(
           codegen/Disassembler.cpp
           codegen/OpCode.cpp
           codegen/Reachability.cpp
+          library/Concurrency.cpp
+          library/Headers.cpp
           library/LibraryStandards.cpp
           library/Prelude.cpp
+          parse/ConditionEvaluator.cpp
+          parse/EscapeDecoder.cpp
           parse/FeatureScanner.cpp
           parse/IntegerLiteralParser.cpp
+          parse/MacroExpander.cpp
           parse/NodeFeatureMap.cpp
           parse/Parser.cpp
+          parse/PpLexer.cpp
+          parse/Preprocessor.cpp
+          parse/SourceMap.cpp
           parse/SyntaxChecker.cpp
           parse/TreeConverter.cpp
           pipeline/CompilerPipeline.cpp
@@ -46,7 +54,6 @@ target_sources(
           sema/InitializerBinder.cpp
           sema/LvalueCloner.cpp
           sema/MemberLookup.cpp
-          sema/NameSuggester.cpp
           sema/OverloadResolver.cpp
           sema/PendingBodies.cpp
           sema/StatementBinder.cpp
@@ -58,6 +65,7 @@ target_sources(
           support/DiagCode.cpp
           support/Diagnostic.cpp
           support/DiagnosticFactory.cpp
+          support/NameSuggester.cpp
           support/Feature.cpp
           support/FeatureSet.cpp
           support/FunctionBuilder.cpp
@@ -66,8 +74,11 @@ target_sources(
           support/Standard.cpp
           vm/HostCallInvoker.cpp
           vm/Memory.cpp
+          vm/RaceDetector.cpp
+          vm/Scheduler.cpp
           vm/VariableInspector.cpp
           vm/Vm.cpp
+          vm/VmThreads.cpp
   PUBLIC FILE_SET
          public_headers
          TYPE

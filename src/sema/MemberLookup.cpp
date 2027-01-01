@@ -20,29 +20,31 @@ ast::Access weaker(ast::Access a, ast::Access b) {
 }  // namespace
 
 void MemberLookup::search(std::uint32_t record, std::string_view name, ast::Access path_access,
-                          std::vector<MemberResult>& found) const {
+                          std::optional<std::uint32_t> heir, std::vector<MemberResult>& found) const {
     const RecordInfo& info = types_.record_at(record);
     for (const FieldInfo& f : info.fields) {
         if (f.name == name) {
-            found.push_back(
-                MemberResult{MemberResult::Kind::Field, record, &f, nullptr, weaker(f.access, path_access)});
+            found.push_back(MemberResult{MemberResult::Kind::Field, record, &f, nullptr, weaker(f.access, path_access),
+                                         f.access == ast::Access::Private ? record : heir.value_or(record)});
             return;
         }
     }
     if (auto it = info.methods.find(name); it != info.methods.end()) {
-        found.push_back(MemberResult{MemberResult::Kind::Methods, record, nullptr, &it->second, path_access});
+        found.push_back(MemberResult{MemberResult::Kind::Methods, record, nullptr, &it->second, path_access,
+                                     heir.value_or(record)});
         return;
     }
     for (const BaseInfo& base : info.bases) {
         // Private members of a base stay private to it; its public members
         // become as accessible as the inheritance allows.
-        search(base.record, name, weaker(path_access, base.access), found);
+        search(base.record, name, weaker(path_access, base.access),
+               base.access == ast::Access::Private ? std::optional(record) : heir, found);
     }
 }
 
 MemberResult MemberLookup::find(std::uint32_t record, std::string_view name) const {
     std::vector<MemberResult> found;
-    search(record, name, ast::Access::Public, found);
+    search(record, name, ast::Access::Public, std::nullopt, found);
     if (found.empty()) {
         return {};
     }
@@ -90,14 +92,11 @@ bool MemberLookup::accessible(ast::Access access, std::uint32_t owner, std::opti
     if (access == ast::Access::Public) {
         return true;
     }
-    if (!context) {
-        return false;
-    }
-    if (*context == owner) {
-        return true;
-    }
-    if (access == ast::Access::Protected) {
-        return hierarchy_.find_base(*context, owner).has_value();
+    // A lambda or a local class can use what the function around it can.
+    for (auto user = context; user; user = types_.record_at(*user).enclosing) {
+        if (*user == owner || (access == ast::Access::Protected && hierarchy_.find_base(*user, owner))) {
+            return true;
+        }
     }
     return false;
 }

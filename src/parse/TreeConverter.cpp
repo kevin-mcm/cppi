@@ -6,12 +6,14 @@
 
 #include "parse/TreeConverter.hpp"
 
+#include "parse/EscapeDecoder.hpp"
 #include "parse/FeatureScanner.hpp"
 #include "parse/IntegerLiteralParser.hpp"
 #include "parse/NodeFeatureMap.hpp"
 #include "parse/TreeSitterUtils.hpp"
 #include "support/NumberFormat.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -65,6 +67,28 @@ bool has_child_kind(TSNode node, std::string_view kind) noexcept {
         }
     }
     return false;
+}
+
+/// Where the number that `spelling` begins with ends: 3 in `100us`, 4 in `0x1F_km`.
+std::size_t end_of_number(std::string_view spelling) noexcept {
+    const auto is = [](char c, std::string_view any) { return any.find(c) != std::string_view::npos; };
+    const bool hex = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "xX");
+    const bool binary = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "bB");
+    std::size_t i = hex || binary ? 2 : 0;
+    while (i < spelling.size()) {
+        if (is(spelling[i], hex ? "pP" : "eE")) {  // an exponent: 1e3, 1e-3
+            const std::size_t digits = i + 1 < spelling.size() && is(spelling[i + 1], "+-") ? i + 2 : i + 1;
+            if (digits < spelling.size() && is(spelling[digits], "0123456789")) {
+                i = digits;
+                continue;
+            }
+        }
+        if (!is(spelling[i], hex ? "0123456789abcdefABCDEF.'" : "0123456789.'")) {
+            break;
+        }
+        ++i;
+    }
+    return i;
 }
 
 std::optional<ast::BinaryOp> binary_op(std::string_view op) noexcept {
@@ -543,7 +567,7 @@ std::optional<std::vector<ast::TemplateParam>> TreeConverter::convert_template_p
             out.push_back(ast::TemplateParam{std::string(text(name)), range_of(name), std::move(desc), std::nullopt});
             continue;
         }
-        if (kind_of(p) == "parameter_declaration") {
+        if (kind_of(p) == "parameter_declaration" || kind_of(p) == "optional_parameter_declaration") {
             // `Number T`: a type constrained by a concept (C++20). Non-type
             // parameters look the same; analysis tells them apart.
             const TSNode type = field(p, "type");
@@ -555,7 +579,14 @@ std::optional<std::vector<ast::TemplateParam>> TreeConverter::convert_template_p
             if (!spec) {
                 return std::nullopt;
             }
-            out.push_back(ast::TemplateParam{std::string(text(name)), range_of(name), std::nullopt, std::move(spec)});
+            std::optional<ast::TypeDesc> fallback;
+            if (const TSNode value = field(p, "default_value"); !ts_node_is_null(value)) {  // `int N = 3`
+                fallback.emplace();
+                fallback->spec.range = range_of(value);
+                fallback->value = std::make_shared<ast::Expr>(convert_expr(value));
+            }
+            out.push_back(
+                ast::TemplateParam{std::string(text(name)), range_of(name), std::move(fallback), std::move(spec)});
             continue;
         }
         if (kind_of(p) != "type_parameter_declaration") {
@@ -657,7 +688,7 @@ std::optional<ast::MethodTemplate> TreeConverter::convert_method_template(TSNode
     t.params = std::move(*params);
     for (const TSNode child : children) {
         if (kind_of(child) == "requires_clause") {
-            t.requires_clause = std::make_unique<ast::Expr>(convert_constraint(field(child, "constraint")));
+            t.requires_clause = std::make_unique<ast::Expr>(convert_clause(child));
         }
     }
     t.decl = std::move(*fn);
@@ -673,7 +704,7 @@ std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
     t.params = std::move(*params);
     for (const TSNode child : named_children(node)) {
         if (kind_of(child) == "requires_clause") {
-            t.requires_clause = std::make_unique<ast::Expr>(convert_constraint(field(child, "constraint")));
+            t.requires_clause = std::make_unique<ast::Expr>(convert_clause(child));
         }
     }
     const auto children = named_children(node);
@@ -722,7 +753,7 @@ std::optional<ast::Stmt> TreeConverter::convert_typedef(TSNode node) const {
 // Declarations
 // =============================================================================
 
-std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl) const {
+std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl, bool is_field) const {
     ast::TypeSpec spec;
     const TSNode type = field(decl, "type");
     if (!ts_node_is_null(type)) {
@@ -748,6 +779,8 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl) const
                 spec.is_consteval = true;
             } else if (q == "inline") {
                 spec.is_inline = true;
+            } else if (q == "mutable" && is_field) {
+                spec.is_mutable = true;
             } else if (q != "volatile") {
                 return std::nullopt;
             }
@@ -798,6 +831,10 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_node(TSNode type) const
         }
         spec.name = std::string(text(name));
         return spec;
+    }
+    if (kind == "dependent_type") {  // `typename T::value_type`
+        const auto named = first_named_child(type);
+        return named ? convert_type_node(*named) : std::nullopt;
     }
     if (kind == "template_type") {
         const TSNode name = field(type, "name");
@@ -935,7 +972,8 @@ bool TreeConverter::convert_declarator(TSNode node, ast::Declarator& out) const 
                 if (param->type.name == "void" && param->declarator.parts.empty() && param->declarator.name.empty()) {
                     continue;  // `(void)`: no parameters
                 }
-                part.params.push_back(ast::TypeDesc{std::move(param->type), std::move(param->declarator), nullptr});
+                part.params.push_back(
+                    ast::TypeDesc{std::move(param->type), std::move(param->declarator), nullptr, nullptr});
             }
             out.parts.push_back(std::move(part));
             if (function_type) {
@@ -1304,13 +1342,34 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
     if (kind_of(current) == "operator_cast") {
         // `operator bool() const`: the name is the target type, which is also the result.
         auto target = convert_type_node(field(current, "type"));
-        const TSNode inner = field(current, "declarator");
-        if (!target || ts_node_is_null(inner) || kind_of(inner) != "abstract_function_declarator") {
+        if (!target) {
             return std::nullopt;
         }
+        target->is_const = has_child_kind(current, "type_qualifier");
         fn.return_type = std::move(*target);
         fn.is_conversion = true;
         fn.declarator.name = "operator " + fn.return_type.name;
+        TSNode inner = field(current, "declarator");
+        while (!ts_node_is_null(inner) && kind_of(inner) != "abstract_function_declarator") {
+            ast::DeclaratorPart part;  // `operator T&()`, `operator T*()`
+            part.range = range_of(inner);
+            if (kind_of(inner) == "abstract_pointer_declarator") {
+                part.kind = ast::DeclaratorKind::Pointer;
+                fn.declarator.name += '*';
+                inner = field(inner, "declarator");
+            } else if (kind_of(inner) == "abstract_reference_declarator" && !has_child_kind(inner, "&&")) {
+                part.kind = ast::DeclaratorKind::Reference;
+                fn.declarator.name += '&';
+                const auto referenced = first_named_child(inner);
+                inner = referenced ? *referenced : TSNode{};
+            } else {
+                return std::nullopt;
+            }
+            fn.declarator.parts.push_back(std::move(part));
+        }
+        if (ts_node_is_null(inner)) {
+            return std::nullopt;
+        }
         fn.declarator.range = range_of(current);
         current = inner;  // parameters and qualifiers live here
     }
@@ -1361,7 +1420,7 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
             fn.is_override = fn.is_override || text(child) == "override";
             fn.is_final = fn.is_final || text(child) == "final";
         } else if (kind == "requires_clause") {
-            fn.requires_clause = std::make_shared<ast::Expr>(convert_constraint(field(child, "constraint")));
+            fn.requires_clause = std::make_shared<ast::Expr>(convert_clause(child));
         } else if (kind == "noexcept") {
             // noexcept is accepted and not checked
         } else if (kind == "throw_specifier" || kind == "trailing_return_type" || kind == "ref_qualifier") {
@@ -1461,6 +1520,12 @@ std::optional<std::vector<ast::TypeDesc>> TreeConverter::convert_template_args(T
         if (!desc) {
             return std::nullopt;
         }
+        const TSNode call = field(child, "declarator");
+        if (!ts_node_is_null(call) && kind_of(call) == "abstract_function_declarator") {
+            if (auto expr = abstract_as_expr(field(child, "type"), call)) {
+                desc->value_reading = std::make_shared<ast::Expr>(std::move(*expr));
+            }
+        }
         args.push_back(std::move(*desc));
     }
     return args;
@@ -1546,7 +1611,7 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             ast::FieldDecl f;
             f.access = access;
             f.range = range_of(member);
-            auto type = convert_type_spec(member);
+            auto type = convert_type_spec(member, true);
             if (!type) {
                 return std::nullopt;
             }
@@ -1578,6 +1643,15 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
                 return std::nullopt;  // nested type definitions, bit-fields...
             }
             record.fields.push_back(std::move(f));
+            continue;
+        }
+        if (kind == "alias_declaration" || kind == "type_definition") {
+            auto stmt = kind == "alias_declaration" ? convert_alias(member) : convert_typedef(member);
+            auto* alias = stmt ? std::get_if<ast::AliasDecl>(&stmt->node) : nullptr;
+            if (alias == nullptr) {
+                return std::nullopt;
+            }
+            record.aliases.push_back(ast::MemberAlias{std::move(*alias), access, range_of(member)});
             continue;
         }
         if (kind == "template_declaration") {
@@ -1699,7 +1773,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (spelling.size() < 3 || spelling.front() != '\'' || spelling.back() != '\'') {
             return unsupported_expr(node);  // u8'x', L'x'
         }
-        auto decoded = decode_escapes(spelling.substr(1, spelling.size() - 2));
+        auto decoded = EscapeDecoder::decode(spelling.substr(1, spelling.size() - 2));
         if (!decoded || decoded->size() != 1) {
             return unsupported_expr(node);
         }
@@ -1710,7 +1784,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (spelling.size() < 2 || spelling.front() != '"' || spelling.back() != '"') {
             return unsupported_expr(node);
         }
-        auto decoded = decode_escapes(spelling.substr(1, spelling.size() - 2));
+        auto decoded = EscapeDecoder::decode(spelling.substr(1, spelling.size() - 2));
         if (!decoded) {
             return unsupported_expr(node);
         }
@@ -1727,6 +1801,9 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
             value += str->value;
         }
         return {range, ast::StringLiteral{std::move(value)}};
+    }
+    if (kind == "user_defined_literal") {
+        return convert_user_literal(node);
     }
     if (kind == "nullptr" || (kind == "null" && text(node) == "nullptr")) {
         return {range, ast::NullptrLiteral{}};
@@ -1841,6 +1918,9 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (ts_node_is_null(base) || ts_node_is_null(member)) {
             return unsupported_expr(node);
         }
+        if (operator_of(node) == ".*") {
+            return {range, ast::Unsupported{"object.*pointer", {}}};
+        }
         ast::MemberExpr m;
         if (kind_of(member) == "template_method") {
             const TSNode name = field(member, "name");
@@ -1879,7 +1959,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (kind_of(type) == "type_descriptor") {
             desc = convert_type_desc(type);  // C's `(T){...}`
         } else if (auto spec = convert_type_node(type)) {
-            desc = ast::TypeDesc{std::move(*spec), {}, nullptr};
+            desc = ast::TypeDesc{std::move(*spec), {}, nullptr, nullptr};
         }
         if (!desc) {
             return unsupported_expr(node);
@@ -1954,6 +2034,12 @@ bool TreeConverter::has_template_name(TSNode node) const {
         }
     }
     return kind_of(current) == "template_function" || kind_of(current) == "template_type";
+}
+
+ast::Expr TreeConverter::convert_clause(TSNode clause) const {
+    // Not by field: in `requires (…)`, the first thing that the "constraint" field names is the parenthesis.
+    const auto parts = named_children(clause);
+    return parts.empty() ? ast::Expr{} : convert_constraint(parts.front());
 }
 
 ast::Expr TreeConverter::convert_constraint(TSNode node) const {
@@ -2290,6 +2376,51 @@ ast::Expr TreeConverter::convert_number(TSNode node) const {
     return convert_number_text(spelling, range);
 }
 
+ast::Expr TreeConverter::convert_user_literal(TSNode node) const {
+    const SourceRange range = range_of(node);
+    const auto parts = named_children(node);
+    if (parts.size() != 2) {
+        return unsupported_expr(node);
+    }
+    ast::CallExpr call;
+    call.callee_range = range;
+    if (kind_of(parts[0]) != "number_literal") {
+        // `"text"s` calls `operator""s("text", 4)`.
+        call.callee = "operator\"\"" + std::string(text(parts[1]));
+        call.args.push_back(convert_expr(parts[0]));
+        if (const auto* string = std::get_if<ast::StringLiteral>(&call.args.front().node)) {
+            ast::IntLiteral size;
+            size.value = static_cast<std::int64_t>(string->value.size());
+            size.text = std::to_string(size.value);
+            size.is_unsigned = true;
+            size.is_long = true;
+            call.args.push_back(ast::Expr{range, std::move(size)});
+        }
+        return {range, std::move(call)};
+    }
+    // `100ms` calls `operator""ms(100)`, and `-100ms` is the opposite of that. Where the number ends is
+    // looked for here: tree-sitter reads `100us` as `100u` and `s`.
+    std::string_view spelling = text(node);
+    const bool minus = spelling.front() == '-';
+    const bool sign = minus || spelling.front() == '+';
+    if (sign) {
+        spelling.remove_prefix(std::min(spelling.find_first_not_of(" \t", 1), spelling.size()));
+    }
+    const std::size_t end = end_of_number(spelling);
+    call.callee = "operator\"\"" + std::string(spelling.substr(end));
+    call.args.push_back(convert_number_text(spelling.substr(0, end), range));
+    if (auto* number = std::get_if<ast::IntLiteral>(&call.args.front().node)) {
+        number->is_unsigned = true;  // `operator""ms(unsigned long long)`
+        number->is_long = true;
+    }
+    ast::Expr value{range, std::move(call)};
+    if (!sign) {
+        return value;
+    }
+    return {range, ast::UnaryExpr{minus ? ast::UnaryOp::Minus : ast::UnaryOp::Plus,
+                                  std::make_unique<ast::Expr>(std::move(value))}};
+}
+
 ast::Expr TreeConverter::convert_number_text(std::string_view spelling, SourceRange range) const {
     const auto feature = NodeFeatureMap::number_literal_feature(spelling);
     if (feature == Feature::FloatingPoint) {
@@ -2346,62 +2477,6 @@ std::string_view TreeConverter::text(TSNode node) const noexcept {
 std::string_view TreeConverter::operator_of(TSNode node) const noexcept {
     const TSNode op = field(node, "operator");
     return ts_node_is_null(op) ? std::string_view{} : text(op);
-}
-
-std::optional<std::string> TreeConverter::decode_escapes(std::string_view body) {
-    std::string out;
-    for (std::size_t i = 0; i < body.size(); ++i) {
-        const char c = body[i];
-        if (c != '\\') {
-            out.push_back(c);
-            continue;
-        }
-        if (++i >= body.size()) {
-            return std::nullopt;
-        }
-        const char e = body[i];
-        switch (e) {
-            case 'n': out.push_back('\n'); break;
-            case 't': out.push_back('\t'); break;
-            case 'r': out.push_back('\r'); break;
-            case 'a': out.push_back('\a'); break;
-            case 'b': out.push_back('\b'); break;
-            case 'f': out.push_back('\f'); break;
-            case 'v': out.push_back('\v'); break;
-            case '\\': out.push_back('\\'); break;
-            case '\'': out.push_back('\''); break;
-            case '"': out.push_back('"'); break;
-            case '?': out.push_back('?'); break;
-            case 'x': {
-                unsigned value = 0;
-                std::size_t digits = 0;
-                while (i + 1 < body.size() && std::isxdigit(static_cast<unsigned char>(body[i + 1])) != 0 &&
-                       digits < 2) {
-                    const char h = body[++i];
-                    value = value * 16 + static_cast<unsigned>(h <= '9' ? h - '0' : (h | 0x20) - 'a' + 10);
-                    ++digits;
-                }
-                if (digits == 0) {
-                    return std::nullopt;
-                }
-                out.push_back(static_cast<char>(value));
-                break;
-            }
-            default:
-                if (e >= '0' && e <= '7') {
-                    auto value = static_cast<unsigned>(e - '0');
-                    std::size_t digits = 1;
-                    while (i + 1 < body.size() && body[i + 1] >= '0' && body[i + 1] <= '7' && digits < 3) {
-                        value = value * 8 + static_cast<unsigned>(body[++i] - '0');
-                        ++digits;
-                    }
-                    out.push_back(static_cast<char>(value));
-                    break;
-                }
-                return std::nullopt;
-        }
-    }
-    return out;
 }
 
 }  // namespace cppi::parse

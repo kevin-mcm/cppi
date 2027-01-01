@@ -16,6 +16,8 @@
 #include <cppi/HostRegistry.hpp>
 #include <cppi/Options.hpp>
 
+#include <vector>
+
 namespace cppi::sema {
 
 /// Entry point of semantic analysis.
@@ -25,10 +27,10 @@ public:
     /// @param options Standard and locked features.
     Analyzer(const HostRegistry& host, const Options& options) noexcept : host_(host), options_(options) {}
 
-    /// `prelude`: the standard library, bound first (may be null).
+    /// `library`: the parts of the standard library that the program needs, bound first in this order.
     /// `unit`: the player's program.
     [[nodiscard]] AnalysisResult analyze(const ast::TranslationUnit& unit,
-                                         const ast::TranslationUnit* prelude = nullptr) const;
+                                         const std::vector<const ast::TranslationUnit*>& library) const;
 
 private:
     /// What the host exposes.

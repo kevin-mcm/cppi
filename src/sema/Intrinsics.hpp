@@ -29,7 +29,24 @@ enum class Intrinsic : std::uint8_t {
     BadExpectedAccess,  ///< void __cppi_bad_expected_access(bool ok): reading the value of a std::expected holding an
                         ///< error
     Caught,             ///< pointer to the exception being handled (typed by the catch clause)
-    Count,              ///< number of intrinsics
+    Assert,             ///< void __cppi_assert(bool ok, const char* condition): what `assert` becomes
+    // Threads and time (see vm/VmThreads.cpp). Times are nanoseconds.
+    ThreadStart,      ///< long __cppi_thread_start(entry, task): runs entry(task) in a new thread; 0 if it cannot
+    ThreadJoin,       ///< void __cppi_thread_join(long id): waits until the thread ends
+    ThreadDetach,     ///< void __cppi_thread_detach(long id): nobody will join the thread
+    ThreadId,         ///< long __cppi_thread_id(): the running thread; main is 1
+    ThreadNotJoined,  ///< void __cppi_thread_not_joined(): stops a std::thread from being destroyed in use
+    Sleep,            ///< void __cppi_sleep(long time)
+    Yield,            ///< void __cppi_yield()
+    Now,              ///< long __cppi_now(): since the program started
+    Lock,             ///< bool __cppi_lock(long* state, int mode, long limit): see Scheduler::lock()
+    Unlock,           ///< void __cppi_unlock(long* state, int mode)
+    Wait,             ///< bool __cppi_wait(long* condition, long limit): false if the time ran out
+    Notify,           ///< void __cppi_notify(long* condition, bool all)
+    AtomicBegin,      ///< void __cppi_atomic_begin(long* object, int operation, int order): what follows is atomic
+    AtomicEnd,        ///< void __cppi_atomic_end()
+    CountAdd,         ///< int __cppi_count_add(int* count, int change): changes a count at once and returns it
+    Count,            ///< number of intrinsics
 };
 
 /// Signatures of the intrinsics.
@@ -60,6 +77,35 @@ public:
             case Intrinsic::BadExpectedAccess:
                 return {"__cppi_bad_expected_access", TypeTable::kVoid, {TypeTable::kBool}};
             case Intrinsic::Caught: return {"__cppi_caught", TypeTable::kVoid, {}};
+            case Intrinsic::Assert:
+                return {
+                    "__cppi_assert", TypeTable::kVoid, {TypeTable::kBool, types.pointer_to(TypeTable::kChar, true)}};
+            case Intrinsic::ThreadStart:  // ExpressionBinder::start_thread() checks its arguments
+                return {"__cppi_thread_start", TypeTable::kLong, {}};
+            case Intrinsic::ThreadJoin: return {"__cppi_thread_join", TypeTable::kVoid, {TypeTable::kLong}};
+            case Intrinsic::ThreadDetach: return {"__cppi_thread_detach", TypeTable::kVoid, {TypeTable::kLong}};
+            case Intrinsic::ThreadId: return {"__cppi_thread_id", TypeTable::kLong, {}};
+            case Intrinsic::ThreadNotJoined: return {"__cppi_thread_not_joined", TypeTable::kVoid, {}};
+            case Intrinsic::Sleep: return {"__cppi_sleep", TypeTable::kVoid, {TypeTable::kLong}};
+            case Intrinsic::Yield: return {"__cppi_yield", TypeTable::kVoid, {}};
+            case Intrinsic::Now: return {"__cppi_now", TypeTable::kLong, {}};
+            case Intrinsic::Lock:
+                return {"__cppi_lock",
+                        TypeTable::kBool,
+                        {types.pointer_to(TypeTable::kLong), TypeTable::kInt, TypeTable::kLong}};
+            case Intrinsic::Unlock:
+                return {"__cppi_unlock", TypeTable::kVoid, {types.pointer_to(TypeTable::kLong), TypeTable::kInt}};
+            case Intrinsic::Wait:
+                return {"__cppi_wait", TypeTable::kBool, {types.pointer_to(TypeTable::kLong), TypeTable::kLong}};
+            case Intrinsic::Notify:
+                return {"__cppi_notify", TypeTable::kVoid, {types.pointer_to(TypeTable::kLong), TypeTable::kBool}};
+            case Intrinsic::AtomicBegin:
+                return {"__cppi_atomic_begin",
+                        TypeTable::kVoid,
+                        {types.pointer_to(TypeTable::kLong), TypeTable::kInt, TypeTable::kInt}};
+            case Intrinsic::AtomicEnd: return {"__cppi_atomic_end", TypeTable::kVoid, {}};
+            case Intrinsic::CountAdd:
+                return {"__cppi_count_add", TypeTable::kInt, {types.pointer_to(TypeTable::kInt), TypeTable::kInt}};
             case Intrinsic::Count: break;
         }
         return {};

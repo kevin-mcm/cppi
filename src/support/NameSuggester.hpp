@@ -13,7 +13,7 @@
 #include <string_view>
 #include <vector>
 
-namespace cppi::sema {
+namespace cppi::detail {
 
 /// Suggests a correction for a misspelled name.
 class NameSuggester {
@@ -27,4 +27,4 @@ private:
     [[nodiscard]] static std::size_t edit_distance(std::string_view a, std::string_view b);
 };
 
-}  // namespace cppi::sema
+}  // namespace cppi::detail

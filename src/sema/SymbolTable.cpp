@@ -6,18 +6,47 @@
 
 #include "sema/SymbolTable.hpp"
 
+#include <algorithm>
+#include <utility>
+
 namespace cppi::sema {
 
-Symbol* SymbolTable::find_in(Scope& scope, std::string_view name) {
+Symbol* SymbolTable::find_in(Scope& scope, std::string_view name, int depth) {
     if (Symbol* s = scope.find(name)) {
         return s;
     }
-    for (Scope* used : scope.usings()) {
-        if (Symbol* s = used->find(name)) {
-            return s;
-        }
+    if (depth >= kMaxUsings) {
+        return nullptr;
     }
-    return nullptr;
+    Symbol* found = nullptr;
+    for (Scope* used : scope.usings()) {
+        found = add_up(found, find_in(*used, name, depth + 1));
+    }
+    return found;
+}
+
+Symbol* SymbolTable::add_up(Symbol* first, Symbol* second) {
+    if (first == nullptr || second == nullptr || first == second) {
+        return first != nullptr ? first : second;
+    }
+    if (first->kind != SymbolKind::Functions || second->kind != SymbolKind::Functions) {
+        return first;
+    }
+    Symbol both = *first;
+    const auto add = [](auto& all, const auto& more) {
+        for (const auto& one : more) {
+            if (std::ranges::find(all, one) == all.end()) {
+                all.push_back(one);
+            }
+        }
+    };
+    add(both.functions, second->functions);
+    add(both.templates, second->templates);
+    if (!second->since || (both.since && *second->since < *both.since)) {
+        both.since = second->since;
+    }
+    added_up_.push_back(std::move(both));
+    return &added_up_.back();
 }
 
 void SymbolTable::enter_namespace(const std::string& name, SourceRange range) {
@@ -39,13 +68,39 @@ void SymbolTable::enter_namespace(const std::string& name, SourceRange range) {
     stack_.push_back(existing->scope);
 }
 
+std::vector<Scope*> SymbolTable::lasting() {
+    std::vector<Scope*> chain = stack_;
+    for (Scope*& scope : chain) {
+        if (scope->kind() != Scope::Kind::Block && scope->kind() != Scope::Kind::Function) {
+            continue;
+        }
+        Scope* kept = new_class_scope();
+        for (const auto& [name, symbol] : scope->symbols()) {
+            if (symbol.kind == SymbolKind::Type || symbol.kind == SymbolKind::Template ||
+                symbol.kind == SymbolKind::Constant) {
+                kept->add(name, symbol);
+            }
+        }
+        for (Scope* used : scope->usings()) {
+            kept->add_using(used);
+        }
+        scope = kept;
+    }
+    return chain;
+}
+
 Symbol* SymbolTable::lookup(std::string_view name) {
+    Symbol* used = nullptr;
     for (auto it = stack_.rbegin(); it != stack_.rend(); ++it) {
-        if (Symbol* s = find_in(**it, name)) {
-            return s;
+        if (Symbol* declared = (*it)->find(name)) {
+            return used != nullptr ? used : declared;
+        }
+        used = add_up(used, find_in(**it, name));
+        if (used != nullptr && used->kind != SymbolKind::Functions) {
+            return used;
         }
     }
-    return nullptr;
+    return used;
 }
 
 Symbol* SymbolTable::lookup_local(std::string_view name) {
@@ -54,7 +109,7 @@ Symbol* SymbolTable::lookup_local(std::string_view name) {
         if (kind == Scope::Kind::Global || kind == Scope::Kind::Namespace) {
             break;
         }
-        if (Symbol* s = find_in(**it, name)) {
+        if (Symbol* s = (*it)->find(name)) {
             return s;
         }
     }

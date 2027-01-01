@@ -67,6 +67,8 @@ private:
     [[nodiscard]] std::optional<ast::Stmt> convert_function_definition(TSNode node) const;
     /// `template <...>` around a function, class, alias or concept.
     [[nodiscard]] std::optional<ast::Stmt> convert_template(TSNode node) const;
+    /// What a requires-clause asks for, as an expression.
+    [[nodiscard]] ast::Expr convert_clause(TSNode clause) const;
     /// A constraint (`C<T> && D<T>`, `requires ...`) as an expression.
     [[nodiscard]] ast::Expr convert_constraint(TSNode node) const;
     /// A requires-expression.
@@ -88,7 +90,7 @@ private:
 
     // --- Declarations -------------------------------------------------------
     /// The type and specifiers (`const`, `static`...) of declaration `decl`.
-    [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl) const;
+    [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl, bool is_field = false) const;
     /// A type node alone: a name, a template-id, a qualified name, `auto`...
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_node(TSNode type) const;
     /// Fills `out` from a declarator: name, pointers, references, array bounds.
@@ -140,6 +142,8 @@ private:
     [[nodiscard]] ast::Expr convert_number(TSNode node) const;
     /// A number literal from its spelling: integer or floating point.
     [[nodiscard]] ast::Expr convert_number_text(std::string_view spelling, SourceRange range) const;
+    /// A literal with the suffix of a program or of the library: `100ms`, `"text"s`.
+    [[nodiscard]] ast::Expr convert_user_literal(TSNode node) const;
     /// A call expression.
     [[nodiscard]] ast::Expr convert_call(TSNode node) const;
     /// An identifier, possibly qualified (`Color::Red`).
@@ -156,9 +160,6 @@ private:
     [[nodiscard]] std::string_view text(TSNode node) const noexcept;
     /// The text of `node`'s `operator` field ("" if none).
     [[nodiscard]] std::string_view operator_of(TSNode node) const noexcept;
-    /// The characters of a string or character literal body, with escape
-    /// sequences resolved; nullopt for an invalid escape.
-    [[nodiscard]] static std::optional<std::string> decode_escapes(std::string_view body);
 
     /// The source text.
     std::string_view source_;

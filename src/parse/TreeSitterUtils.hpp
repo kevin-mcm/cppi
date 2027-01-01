@@ -8,6 +8,8 @@
 /// @author kevin-mcm <kevincardenasmiranda9@gmail.com>
 /// @date 2026-10-08
 
+#include "parse/SourceMap.hpp"
+
 #include <cppi/SourceLocation.hpp>
 #include <cppi/SourceRange.hpp>
 
@@ -53,9 +55,35 @@ inline SourceLocation to_location(TSPoint point) noexcept {
     return {point.row + 1, column + 1};
 }
 
+/// While alive, range_of() gives the place that nodes have in the program as
+/// the player wrote it, before its macros were replaced.
+class MapScope {
+public:
+    /// Uses `map` until destroyed (null: the program had no macros).
+    explicit MapScope(const SourceMap* map) noexcept : previous_(value()) { value() = map; }
+    MapScope(const MapScope&) = delete;
+    MapScope& operator=(const MapScope&) = delete;
+    MapScope(MapScope&&) = delete;
+    MapScope& operator=(MapScope&&) = delete;
+    /// Restores the previous map.
+    ~MapScope() { value() = previous_; }
+
+    /// The current map (per thread).
+    [[nodiscard]] static const SourceMap*& value() noexcept {
+        thread_local const SourceMap* map = nullptr;
+        return map;
+    }
+
+private:
+    /// The map to restore.
+    const SourceMap* previous_;
+};
+
 /// The source range a node spans.
 inline SourceRange range_of(TSNode node) noexcept {
-    return {to_location(ts_node_start_point(node)), to_location(ts_node_end_point(node))};
+    const SourceRange range{to_location(ts_node_start_point(node)), to_location(ts_node_end_point(node))};
+    const SourceMap* map = MapScope::value();
+    return map == nullptr ? range : map->original(range);
 }
 
 /// The node's kind ("identifier", "call_expression", ...).
