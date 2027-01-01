@@ -7,6 +7,7 @@
 #include "pipeline/CompilerPipeline.hpp"
 
 #include "codegen/CodeGenerator.hpp"
+#include "library/LibraryParts.hpp"
 #include "library/Prelude.hpp"
 #include "parse/Parser.hpp"
 #include "parse/Preprocessor.hpp"
@@ -14,6 +15,7 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <utility>
 #include <vector>
 
@@ -42,9 +44,13 @@ CompilerOutput CompilerPipeline::compile(std::string_view source) const {
     }
 
     std::vector<const ast::TranslationUnit*> parts{&prelude.unit};
-    if (library::Prelude::needs_concurrency(prepared.text)) {
-        thread_local const parse::ParseResult concurrency = parser.parse(library::Prelude::concurrency());
-        parts.push_back(&concurrency.unit);
+    thread_local std::map<std::size_t, parse::ParseResult> library_parts;  // each one the first time that it is needed
+    for (const std::size_t part : library::LibraryParts::needed_by(prepared.text)) {
+        auto found = library_parts.find(part);
+        if (found == library_parts.end()) {
+            found = library_parts.emplace(part, parser.parse(library::LibraryParts::all()[part].source)).first;
+        }
+        parts.push_back(&found->second.unit);
     }
     auto analysis = sema::Analyzer(*host_, options_).analyze(parsed.unit, parts);
     const bool has_errors = analysis.has_errors();

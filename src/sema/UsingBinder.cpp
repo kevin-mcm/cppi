@@ -77,7 +77,7 @@ std::vector<std::string> UsingBinder::add_enumerators(TypeRef type, std::string_
         enumerator.range = range;
         if (ctx_.symbols.current().add(name, enumerator) == nullptr) {
             const Symbol* const known = ctx_.symbols.current().find(name);
-            if (known->kind != SymbolKind::Constant || known->type != type) {
+            if (known == nullptr || known->kind != SymbolKind::Constant || known->type != type) {
                 ctx_.report(DiagnosticFactory::redefinition(range, name));
             }
         }
@@ -102,7 +102,7 @@ void UsingBinder::bind(const ast::NamespaceAlias& alias, SourceRange range) {
     Scope& scope = ctx_.symbols.current();
     if (scope.add(alias.name, name) == nullptr) {
         const Symbol* const known = scope.find(alias.name);
-        if (known->kind != SymbolKind::Namespace || known->scope != space) {
+        if (known == nullptr || known->kind != SymbolKind::Namespace || known->scope != space) {
             ctx_.report(DiagnosticFactory::redefinition(alias.name_range, alias.name));
         }
     }

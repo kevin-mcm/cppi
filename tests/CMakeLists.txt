@@ -23,6 +23,13 @@ add_executable(
   unit/StaticLocalsTest.cpp
   unit/SyntaxTest.cpp
   unit/CastsTest.cpp
+  unit/LibraryPartsTest.cpp
+  unit/AggregatesTest.cpp
+  unit/CallablesTest.cpp
+  unit/ComparisonsTest.cpp
+  unit/SpecializationsTest.cpp
+  unit/TypeTraitsTest.cpp
+  unit/VariadicsTest.cpp
   unit/ProgramTableTest.cpp
   unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp

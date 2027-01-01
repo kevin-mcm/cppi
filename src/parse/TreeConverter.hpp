@@ -92,12 +92,20 @@ private:
     [[nodiscard]] ast::Expr convert_requires(TSNode node) const;
     /// True if the (possibly qualified) name ends in a template-id (`f<int>`).
     [[nodiscard]] bool has_template_name(TSNode node) const;
+    /// `(args + ...)` and the other three forms of a fold.
+    [[nodiscard]] ast::Expr convert_fold(TSNode node) const;
+    /// The names in `node` that can be packs to repeat: not those of an expansion inside it.
+    [[nodiscard]] std::vector<std::string> names_in(TSNode node) const;
     /// One function parameter.
     [[nodiscard]] std::optional<ast::Param> convert_param(TSNode p) const;
     /// `try` and its `catch` clauses.
     [[nodiscard]] std::optional<ast::Stmt> convert_try(TSNode node) const;
     /// A template parameter list.
     [[nodiscard]] std::optional<std::vector<ast::TemplateParam>> convert_template_params(TSNode node) const;
+    /// The `const`, `*` and `&` of `class U = const T*`, where `type` is the `T`: see GrammarGaps.
+    void complete_default_type(TSNode type, ast::TypeDesc& desc) const;
+    /// True if the program has a `const` between two nodes, which the grammar did not get.
+    [[nodiscard]] bool has_const_between(TSNode first, TSNode second) const;
     /// A member function template inside a class.
     [[nodiscard]] std::optional<ast::MethodTemplate> convert_method_template(TSNode node) const;
     /// `using Name = Type;`.

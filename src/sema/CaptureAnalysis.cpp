@@ -18,6 +18,12 @@ std::set<std::string> CaptureAnalysis::names(const ast::Stmt& stmt) {
     return out;
 }
 
+std::set<std::string> CaptureAnalysis::names(const ast::Expr& expr) {
+    std::set<std::string> out;
+    expression(expr, out);
+    return out;
+}
+
 void CaptureAnalysis::expression(const ast::Expr& e, std::set<std::string>& out) {
     auto sub = [&](const ast::ExprPtr& p) {
         if (p) {
@@ -76,6 +82,15 @@ void CaptureAnalysis::expression(const ast::Expr& e, std::set<std::string>& out)
                        }
                    },
                    [&](const ast::DeleteExpr& d) { sub(d.operand); },
+                   [&](const ast::PackExpansion& p) {
+                       if (p.pattern) {
+                           expression(*p.pattern, out);
+                       }
+                   },
+                   [&](const ast::FoldExpr& f) {
+                       sub(f.left);
+                       sub(f.right);
+                   },
                    [&](const ast::LambdaExpr& l) {
                        // A nested lambda's own captures name variables of this scope.
                        for (const auto& c : l.captures) {

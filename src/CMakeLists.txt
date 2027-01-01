@@ -26,8 +26,10 @@ target_sources(
           codegen/Reachability.cpp
           library/Concurrency.cpp
           library/Headers.cpp
+          library/LibraryParts.cpp
           library/LibraryStandards.cpp
           library/Prelude.cpp
+          library/TypeTraits.cpp
           parse/ConditionEvaluator.cpp
           parse/EscapeDecoder.cpp
           parse/FeatureScanner.cpp
@@ -56,10 +58,13 @@ target_sources(
           sema/LvalueCloner.cpp
           sema/MemberLookup.cpp
           sema/OverloadResolver.cpp
+          sema/PackExpander.cpp
           sema/PendingBodies.cpp
           sema/StatementBinder.cpp
           sema/SymbolTable.cpp
           sema/TemplateEngine.cpp
+          sema/TemplateMatcher.cpp
+          sema/TemplateSpecializations.cpp
           sema/TypeResolver.cpp
           sema/TypeTable.cpp
           sema/UsingBinder.cpp

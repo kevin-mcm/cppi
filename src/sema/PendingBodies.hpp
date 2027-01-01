@@ -39,6 +39,8 @@ public:
 
     /// The body of `function` will be bound by `bind`, on its first use.
     void defer(std::uint32_t function, Bind bind) { waiting_.insert_or_assign(function, std::move(bind)); }
+    /// The body of `function` is another one: that which waits is not for it.
+    void drop(std::uint32_t function) { waiting_.erase(function); }
     /// `function` is used at `range`: its body is bound, if it waits, once the
     /// body being bound is over. A trial (a concept check) uses nothing.
     void use(std::uint32_t function, SourceRange range);

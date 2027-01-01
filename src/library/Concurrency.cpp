@@ -9,7 +9,7 @@
 /// @author kevin-mcm
 /// @date 2027-01-01
 
-#include "library/Prelude.hpp"
+#include "library/LibraryParts.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1421,39 +1421,20 @@ namespace std {
 }
 )cppi";
 
-bool is_word(char c) {
-    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+/// Whole words; the families that share a beginning or an end (atomic_int, memory_order_relaxed,
+/// recursive_mutex, binary_semaphore, defer_lock_t); and the literals of <chrono>: 100ms, 2h, 5min.
+bool names(std::string_view word) noexcept {
+    const bool duration = std::isdigit(static_cast<unsigned char>(word.front())) != 0 &&
+                          std::string_view("hns").find(word.back()) != std::string_view::npos;
+    return duration || std::ranges::binary_search(kWords, word) || word.starts_with("atomic_") ||
+           word.starts_with("memory_order_") || word.starts_with("condition_variable") || word.ends_with("_mutex") ||
+           word.ends_with("_semaphore") || word.ends_with("_lock_t");
 }
 
 }  // namespace
 
-std::string_view Prelude::concurrency() noexcept {
-    return kSource;
-}
-
-bool Prelude::needs_concurrency(std::string_view source) noexcept {
-    for (std::size_t begin = 0; begin < source.size();) {
-        if (!is_word(source[begin])) {
-            ++begin;
-            continue;
-        }
-        std::size_t end = begin;
-        while (end < source.size() && is_word(source[end])) {
-            ++end;
-        }
-        const std::string_view word = source.substr(begin, end - begin);
-        // Whole words; the families that share a beginning or an end (atomic_int, memory_order_relaxed,
-        // recursive_mutex, binary_semaphore, defer_lock_t); and the literals of <chrono>: 100ms, 2h, 5min.
-        const bool duration = std::isdigit(static_cast<unsigned char>(word.front())) != 0 &&
-                              std::string_view("hns").find(word.back()) != std::string_view::npos;
-        if (duration || std::ranges::binary_search(kWords, word) || word.starts_with("atomic_") ||
-            word.starts_with("memory_order_") || word.starts_with("condition_variable") || word.ends_with("_mutex") ||
-            word.ends_with("_semaphore") || word.ends_with("_lock_t")) {
-            return true;
-        }
-        begin = end;
-    }
-    return false;
+LibraryPart LibraryParts::concurrency() noexcept {
+    return {LibraryPart::Topic::Concurrency, kSource, names};
 }
 
 }  // namespace cppi::library

@@ -66,11 +66,13 @@ private:
 
     /// tree-sitter's reading of `source` (null if it is too long or tree-sitter fails).
     [[nodiscard]] Tree parse_tree(std::string_view source);
-    /// One parse from `tree` (parse_tree(source)): syntax errors, or (when `convert`) the AST.
-    [[nodiscard]] ParseResult parse_once(std::string_view source, const TSTree* tree, bool convert);
+    /// One parse from `tree` (parse_tree(source)): syntax errors, or (when `convert`) the AST. `program` is
+    /// what the player wrote: `source`, before GrammarGaps.
+    [[nodiscard]] ParseResult parse_once(std::string_view source, std::string_view program, const TSTree* tree,
+                                         bool convert);
     /// parse_once, then, while it fails, the forgotten ';', ')' or '}' that
     /// makes it parse further (see find_missing_token). `depth` counts repairs.
-    [[nodiscard]] ParseResult parse_repairing(std::string_view source, std::size_t depth);
+    [[nodiscard]] ParseResult parse_repairing(std::string_view source, std::string_view program, std::size_t depth);
 
     /// A token to insert so the program parses further.
     struct Repair {

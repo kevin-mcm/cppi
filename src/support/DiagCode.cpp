@@ -71,6 +71,10 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::UnusedResult: return "unused-result";
         case DiagCode::DeprecatedFunction: return "deprecated-function";
         case DiagCode::NotPolymorphic: return "not-polymorphic";
+        case DiagCode::PackNotExpanded: return "pack-not-expanded";
+        case DiagCode::NothingToExpand: return "nothing-to-expand";
+        case DiagCode::PackSizesDiffer: return "pack-sizes-differ";
+        case DiagCode::EmptyFold: return "empty-fold";
         case DiagCode::FeatureLocked: return "feature-locked";
         case DiagCode::FeatureRequiresStandard: return "feature-requires-standard";
         case DiagCode::FeatureNotImplemented: return "feature-not-implemented";

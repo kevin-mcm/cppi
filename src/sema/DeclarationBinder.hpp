@@ -112,6 +112,21 @@ public:
                                                     const std::function<void(std::uint32_t)>& registered,
                                                     const GenericLambda* lambda = nullptr);
 
+    /// The class that `spec`, a class template without its arguments, is for what initializes `var`.
+    std::optional<ResolvedType> deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var);
+    /// The same for the arguments `written`; `braced`: between braces, as in `std::vector{1, 2, 3}`.
+    std::optional<ResolvedType> deduce_class(const ast::TypeSpec& spec, const std::vector<const ast::Expr*>& written,
+                                             bool braced);
+    /// The types of the parameters of `decl` and the one of its result; nullopt, reported, if one is wrong.
+    [[nodiscard]] std::optional<std::pair<std::vector<TypeRef>, TypeRef>> signature(const ast::FunctionDecl& decl);
+    /// `template <> void Box<int>::show() { ... }`: `record` is that Box<int>.
+    bool specialize_method(std::uint32_t record, const ast::FunctionDecl& decl);
+    /// `template <> int Counter<int>::count = 5;`: `record` is that Counter<int>.
+    bool specialize_static(std::uint32_t record, const ast::TypeSpec& spec, const ast::VarDeclarator& var);
+    /// The instance `name` of a variable template, whose parameters are visible: it gets its value before
+    /// the script starts. A poisoned symbol after an error.
+    [[nodiscard]] Symbol template_variable(const ast::DeclStmt& decl, const std::string& name);
+
     /// One variable a lambda captures.
     struct Capture {
         /// The captured variable.
@@ -214,7 +229,6 @@ private:
     /// `void Point::move() { ... }`: defines a member function declared in its class.
     void define_out_of_class(const ast::FunctionDecl& decl, SourceRange range);
     /// `std::pair p(1, 2.5);`: the class its initializer makes (C++17), or nullopt after reporting why.
-    std::optional<ResolvedType> deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var);
     /// The names of `auto [a, b] = ...` refer into the hidden variable `whole`.
     bool bind_structured(const Symbol& whole, const ast::VarDeclarator& var, SourceRange range,
                          std::vector<BStmt>& out);
@@ -233,12 +247,12 @@ private:
         SourceRange range;
         bool defined = false;             ///< initialized in the class or by a definition outside it
         bool needs_construction = false;  ///< a class with constructors: only its definition builds it
+        bool by_template = false;         ///< what defines it is the class template, for all its instances
+        bool specialized = false;         ///< this instance has its own definition
     };
     /// Declares a static data member inside its class.
     bool declare_static_member(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
-                               std::vector<BStmt>* out);
-    /// `static int count;` in an instance of a class template.
-    bool declare_template_static(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var);
+                               std::vector<BStmt>* out, bool instance = false);
     /// Binds what gives their values to the static data members of instances of class templates.
     /// An instance can be made in the middle of any function, so that runs before the script:
     /// `bind` adds it to the vector it receives, and returns false after an error.

@@ -135,6 +135,13 @@ std::optional<std::uint32_t> TypeResolver::find_class(const std::vector<std::str
     return ctx_.types.info(found->type).decl;
 }
 
+ResolvedType TypeResolver::declared(TypeRef type, bool is_const) const {
+    ResolvedType out;
+    out.type = ctx_.types.plain(type);
+    out.is_const = (is_const || ctx_.types.is_const(type)) && !ctx_.types.is_reference(type);
+    return out;
+}
+
 std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec) {
     ResolvedType out;
     out.is_const = spec.is_const;
@@ -161,11 +168,8 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
         return std::nullopt;
     }
     if (!spec.template_args.empty() || spec.empty_args) {
-        if (auto t = ctx_.templates->instantiate_type(spec)) {
-            out.type = *t;
-            return out;
-        }
-        return std::nullopt;
+        const auto type = ctx_.templates->instantiate_type(spec);
+        return type ? std::optional(declared(*type, spec.is_const)) : std::nullopt;
     }
     const Symbol* const symbol = find(spec, spec.name, spec.range);
     if (symbol == nullptr && !spec.scope.empty()) {
@@ -174,8 +178,7 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
     }
     if (symbol != nullptr && symbol->kind == SymbolKind::Type) {
         ctx_.allow_library_name(symbol, spec.range, spec.name);
-        out.type = symbol->type;
-        return out;
+        return declared(symbol->type, spec.is_const || symbol->is_const);
     }
     if (symbol != nullptr && symbol->kind == SymbolKind::Poisoned) {
         return std::nullopt;

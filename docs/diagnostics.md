@@ -74,6 +74,10 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0244 | `unused-result` | `function` | *Warning*: the result of a `[[nodiscard]]` function, or of one that returns a `[[nodiscard]]` class, is not used (C++17). |
 | E0245 | `deprecated-function` | `function`, `[reason]` | *Warning*: a call to a `[[deprecated("reason")]]` function (C++14). |
 | E0246 | `not-polymorphic` | `class` | `dynamic_cast` from a class without virtual functions, whose objects do not know their class. |
+| E0247 | `pack-not-expanded` | `name` | A pack (`Ts... args`, C++11) used without the `...` that repeats what uses it: `f(args)` instead of `f(args...)`. |
+| E0248 | `nothing-to-expand` | | `...` after something that names no pack: `f(x...)`, when `x` is one variable. |
+| E0249 | `pack-sizes-differ` | `first`, `second` | Two packs that are repeated together, `f(as, bs)...`, have a different number of elements. |
+| E0250 | `empty-fold` | `op` | A fold (C++17) of a pack without elements, `(args + ...)`: only `&&`, `\|\|` and `,` have a value for that. With a first value, `(0 + ... + args)`, it works with any number. |
 
 ## 3xx · Language features
 

@@ -76,6 +76,8 @@ public:
     [[nodiscard]] TypeRef adjust_parameter(const ResolvedType& resolved);
 
 private:
+    /// What is declared with `type`, a template argument or what a name stands for.
+    [[nodiscard]] ResolvedType declared(TypeRef type, bool is_const) const;
     /// The builtin type spelled `name` ("int", "unsigned long"...), or nullopt.
     [[nodiscard]] std::optional<TypeRef> builtin(const std::string& name) const;
 

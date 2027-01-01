@@ -12,8 +12,9 @@
 
 namespace cppi::parse {
 
-/// Writes correct C++ that the grammar cannot read in a way that it can. Nothing changes place:
-/// a mistake is still reported where the player wrote it.
+/// Writes correct C++ that the grammar cannot read, or reads as something else, in a way that it can.
+/// Nothing changes place: a mistake is still reported where the player wrote it, and what the tree
+/// says is taken from the program, not from this.
 class GrammarGaps {
 public:
     /// `source` in the way that the grammar reads, or nullopt if it reads it as it is.

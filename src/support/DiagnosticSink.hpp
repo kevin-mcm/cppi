@@ -60,6 +60,11 @@ public:
     [[nodiscard]] bool muted() const noexcept { return muted_ > 0; }
     /// Errors reported so far, kept or muted.
     [[nodiscard]] std::size_t errors() const noexcept { return errors_; }
+    /// Goes back to these counts: see Trial.
+    void forget_errors(std::size_t dropped, std::size_t errors) noexcept {
+        dropped_errors_ = dropped;
+        errors_ = errors;
+    }
     /// True if an equal diagnostic (code, severity, place and arguments) was kept already.
     [[nodiscard]] bool has(const Diagnostic& d) const {
         return std::any_of(out_->begin(), out_->end(), [&](const Diagnostic& o) {

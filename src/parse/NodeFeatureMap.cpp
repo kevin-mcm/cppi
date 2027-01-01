@@ -159,7 +159,10 @@ Feature template_feature(TSNode node) noexcept {
     }
     if (kind == "declaration") {
         TSNode declarator = field_of(inner, "declarator");
-        if (!ts_node_is_null(declarator) && kind_of(declarator) == "init_declarator") {
+        // Down to the name, also in `const char* name_of = "other";`.
+        for (std::string_view outer = ts_node_is_null(declarator) ? "" : kind_of(declarator);
+             outer == "init_declarator" || outer == "pointer_declarator" || outer == "array_declarator";
+             outer = ts_node_is_null(declarator) ? "" : kind_of(declarator)) {
             declarator = field_of(declarator, "declarator");
         }
         if (!ts_node_is_null(declarator) &&

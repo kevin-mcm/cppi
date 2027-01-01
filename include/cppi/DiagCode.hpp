@@ -81,6 +81,10 @@ enum class DiagCode : std::uint16_t {
     UnusedResult = 244,             ///< warning; args: function (`[[nodiscard]]`, C++17)
     DeprecatedFunction = 245,       ///< warning; args: function, [reason] (`[[deprecated]]`, C++14)
     NotPolymorphic = 246,           ///< args: class (`dynamic_cast` from a class without `virtual`)
+    PackNotExpanded = 247,          ///< args: name (a pack without `...` after what uses it, C++11)
+    NothingToExpand = 248,          ///< no args (`...` after something that names no pack)
+    PackSizesDiffer = 249,          ///< args: first, second (packs expanded together)
+    EmptyFold = 250,                ///< args: op (a fold of no elements without a first value, C++17)
     // Language features -------------------------------------------------
     FeatureLocked = 300,            ///< args: feature
     FeatureRequiresStandard = 301,  ///< args: feature, required, current

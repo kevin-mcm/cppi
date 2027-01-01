@@ -11,6 +11,7 @@
 
 #include "ast/Expr.hpp"
 #include "ast/FeatureUse.hpp"
+#include "ast/NodePtr.hpp"
 #include "ast/Unsupported.hpp"
 
 #include <cppi/SourceRange.hpp>
@@ -27,7 +28,7 @@ namespace cppi::ast {
 /// Forward declaration: statements nest.
 struct Stmt;
 /// Owning pointer to a sub-statement (null when absent).
-using StmtPtr = std::unique_ptr<Stmt>;
+using StmtPtr = NodePtr<Stmt>;
 
 // --- Declarations -------------------------------------------------------------------
 
@@ -67,16 +68,21 @@ struct Param {
     ExprPtr default_value;
     /// The whole parameter.
     SourceRange range;
+    bool is_pack = false;              ///< `Ts... args` (C++11): one for each element of the packs of its type
+    std::vector<std::string> expands;  ///< a pack: what its type names
 };
 
 /// `x(1)` in a constructor's member initializer list.
 struct MemberInit {
     /// The member (or base class, or delegated-to class) initialized.
     std::string name;
+    /// The class, when it is written with its arguments: `Base<int>(3)`.
+    std::shared_ptr<TypeSpec> type = nullptr;
     /// Where the initializer is written.
     SourceRange range;
     /// Constructor arguments.
     std::vector<Expr> args;
+    std::vector<std::string> expands = {};  ///< `Skills(skills)...` (C++11): see TypeDesc::expands
 };
 
 /// A template type parameter: `class T`, `typename U = int`, `Number T`.
@@ -87,6 +93,7 @@ struct TemplateParam {
     SourceRange range;
     std::optional<TypeDesc> default_type;  ///< `class U = int`, or the value of `int N = 3`
     std::optional<TypeSpec> constraint;    ///< `Number T` (C++20): the concept T must satisfy
+    bool is_pack = false;                  ///< `class... Ts`, `int... Ns` (C++11)
 };
 
 /// The attributes that change what is reported (C++11): `[[nodiscard]] int count();`.
@@ -102,6 +109,7 @@ struct FunctionDecl {
     /// Declared return type (`auto` when deduced).
     TypeSpec return_type;
     bool trailing_return = false;           ///< `auto f(T x) -> decltype(x + 1)`: it can name the parameters
+    bool is_guide = false;                  ///< `Box(const char*) -> Box<std::string>;`: a deduction guide (C++17)
     Declarator declarator;                  ///< name and return-type modifiers
     std::vector<std::string> scope;         ///< `Point::move` defined outside its class
     std::shared_ptr<TypeSpec> scope_class;  ///< `Box<T>::get`: see TypeSpec::scope_class
@@ -152,6 +160,7 @@ struct BaseSpec {
     Access access = Access::Public;
     /// Virtual inheritance.
     bool is_virtual = false;
+    std::vector<std::string> expands;  ///< `Skills...`: see TypeDesc::expands
 };
 
 /// A data member declaration: `int x = 0, y = 0;` inside a class.
@@ -238,6 +247,8 @@ struct RecordDef {
     SourceRange name_range;
     /// `struct List::Node { ... };`, declared in its class and defined outside -> {"List"}.
     std::vector<std::string> scope;
+    /// `template <> struct Box<bool> { ... };`: what it is written for.
+    std::optional<std::vector<TypeDesc>> arguments;
     /// Base classes, in order.
     std::vector<BaseSpec> bases;
     /// Types declared inside the class, in declaration order.
@@ -312,7 +323,7 @@ struct Block {
 /// (`if (int n = count())`).
 struct Condition {
     /// The declaration form; null for a plain expression.
-    std::unique_ptr<DeclStmt> decl;
+    NodePtr<DeclStmt> decl;
     /// The expression form; null for a declaration.
     ExprPtr expr;
     /// Where the condition is written.

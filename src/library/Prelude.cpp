@@ -576,6 +576,12 @@ constexpr std::string_view kSource = R"cpp(
     bool operator>(const string& a, const string& b) {
         return b < a;
     }
+    bool operator<=(const string& a, const string& b) {
+        return !(b < a);
+    }
+    bool operator>=(const string& a, const string& b) {
+        return !(a < b);
+    }
     ostream& operator<<(ostream& os, const string& s) {
         __cppi_write_string(s.c_str());
         return os;

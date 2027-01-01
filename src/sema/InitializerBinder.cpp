@@ -14,8 +14,10 @@
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
 #include "support/NameSuggester.hpp"
+#include "support/Overloaded.hpp"
 
 #include <algorithm>
+#include <map>
 #include <utility>
 #include <variant>
 
@@ -241,11 +243,12 @@ bool InitializerBinder::narrowing(const BExpr& from, TypeRef to) const {
 }
 
 bool InitializerBinder::initialize_element(BExprPtr target, TypeRef type, const ast::Expr& item,
-                                           std::vector<BStmt>& out) {
+                                           std::vector<BStmt>& out, BExprPtr bound) {
     if (!ctx_.types.is_scalar(type) || !ctx_.features.standard_allows(Feature::InitializerLists)) {
-        return initialize_expr(std::move(target), type, item, out);
+        return bound == nullptr ? initialize_expr(std::move(target), type, item, out)
+                                : initialize_from(std::move(target), type, std::move(bound), out);
     }
-    auto value = ctx_.expressions->bind_rvalue(item);
+    auto value = bound != nullptr ? ctx_.expressions->to_rvalue(std::move(bound)) : ctx_.expressions->bind_rvalue(item);
     if (!value) {
         return false;
     }
@@ -265,7 +268,7 @@ std::optional<TypeRef> InitializerBinder::initializer_list_element(TypeRef type)
         !ctx_.templates->is_library_template(origin->first, "initializer_list")) {
         return std::nullopt;
     }
-    return origin->second.front();
+    return ctx_.types.plain(origin->second.front());
 }
 
 std::optional<TypeRef> InitializerBinder::initializer_list_constructor(TypeRef type) const {
@@ -366,19 +369,43 @@ bool InitializerBinder::designate(TypeRef type, const ast::InitList& list, std::
     return true;
 }
 
+bool InitializerBinder::is_aggregate(TypeRef type) const {
+    if (!ctx_.types.is_record(type)) {
+        return false;
+    }
+    const RecordInfo& info = ctx_.types.record(type);
+    const bool has_plain_bases = std::ranges::all_of(
+        info.bases, [](const BaseInfo& base) { return !base.is_virtual && base.access == ast::Access::Public; });
+    return !info.user_constructors && !info.has_header &&
+           (info.bases.empty() || (has_plain_bases && ctx_.options.standard >= Standard::Cpp17));
+}
+
+namespace {
+
+/// True if `{item}` can copy an object, so its type has to be known: the others cannot be one.
+bool can_be_object(const ast::Expr& item) {
+    return std::visit(detail::Overloaded{
+                          [](const ast::InitList&) { return false; },
+                          [](const ast::LambdaExpr&) { return false; },
+                          [](const ast::StringLiteral&) { return false; },
+                          [](const ast::IntLiteral&) { return false; },
+                          [](const ast::UnaryExpr& u) { return u.op != ast::UnaryOp::AddressOf; },
+                          [](const auto&) { return true; },
+                      },
+                      item.node);
+}
+
+}  // namespace
+
 bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast::InitList& list, SourceRange range,
-                                        std::vector<BStmt>& out) {
+                                        std::vector<BStmt>& out, BExprPtr first) {
     TypeTable& types = ctx_.types;
     const auto& items = list.elements;
 
     // Designated initializers only name the members of an aggregate.
-    if (!list.designators.empty()) {
-        const bool aggregate = types.is_record(type) && !types.record(type).user_constructors &&
-                               types.record(type).bases.empty() && !types.record(type).has_header;
-        if (!aggregate) {
-            ctx_.report(DiagnosticFactory::cannot_convert(range, "{.member = ...}", types.name(type)));
-            return false;
-        }
+    if (!list.designators.empty() && !is_aggregate(type)) {
+        ctx_.report(DiagnosticFactory::cannot_convert(range, "{.member = ...}", types.name(type)));
+        return false;
     }
 
     // `std::initializer_list<int> l = {1, 2};`, or a parameter or temporary of that type (C++11).
@@ -426,7 +453,7 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
             if (const auto* sub = std::get_if<ast::InitList>(&item.node)) {
                 ok = initialize_list(std::move(slot), elem, *sub, item.range, out);
             } else {
-                ok = initialize_element(std::move(slot), elem, item, out);
+                ok = initialize_element(std::move(slot), elem, item, out, i == 0 ? std::move(first) : nullptr);
             }
             if (!ok) {
                 return false;
@@ -454,8 +481,7 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
                 return construct(std::move(target), type, std::move(args), range, out);
             }
         }
-        RecordInfo& info = types.record(type);
-        if (info.user_constructors || !info.bases.empty() || info.has_header) {
+        if (!is_aggregate(type)) {
             // A class: the braces hold constructor arguments (C++11).
             std::vector<BExprPtr> args;
             for (const auto& item : items) {
@@ -467,54 +493,87 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
             }
             return construct(std::move(target), type, std::move(args), range, out);
         }
-        // Brace elision: `std::array<int, 3> a = {1, 2, 3};` initializes the
-        // aggregate's only member, an array, from the whole list.
-        if (list.designators.empty() && info.fields.size() == 1 && types.is_array(info.fields.front().type) &&
-            (items.size() != 1 || !std::holds_alternative<ast::InitList>(items.front().node))) {
-            const FieldInfo field = info.fields.front();
-            return initialize_list(field_of(*target, field), field.type, list, range, out);
-        }
-        // An aggregate: one initializer per field, in order, or by designator.
-        if (items.size() > info.fields.size()) {
-            ctx_.report(DiagnosticFactory::too_many_initializers(range, info.fields.size(), items.size()));
-            return false;
-        }
-        const auto fields = info.fields;  // copy: binding may add types
-        std::vector<const ast::Expr*> given(fields.size(), nullptr);
-        if (list.designators.empty()) {
-            for (std::size_t i = 0; i < items.size(); ++i) {
-                given[i] = &items[i];
-            }
-        } else if (!designate(type, list, given)) {
-            return false;
-        }
-        if (std::count(given.begin(), given.end(), nullptr) > 0) {
-            out.push_back(stmt(range, BZero{LvalueCloner::clone(*target), types.cells(type)}));
-        }
-        for (std::size_t i = 0; i < fields.size(); ++i) {
-            const FieldInfo& field = fields[i];
-            auto slot = field_of(*target, field);
-            bool ok = true;
-            if (given[i] != nullptr) {
-                const ast::Expr& item = *given[i];
-                if (const auto* sub = std::get_if<ast::InitList>(&item.node)) {
-                    ok = initialize_list(std::move(slot), field.type, *sub, item.range, out);
-                } else {
-                    ok = initialize_element(std::move(slot), field.type, item, out);
-                }
-            } else if (field.default_init != nullptr) {
-                ok = initialize_default(std::move(slot), *target, field, out);
-            } else if (types.is_record(field.type)) {
-                ok = default_initialize(std::move(slot), field.type, false, range, out);
-            }
-            if (!ok) {
+        // `Point b{a};` copies `a` (C++11).
+        if (first == nullptr && items.size() == 1 && list.designators.empty() && can_be_object(items.front()) &&
+            ctx_.features.standard_allows(Feature::InitializerLists)) {
+            first = ctx_.expressions->bind(items.front());
+            if (!first) {
                 return false;
             }
+            const bool copies =
+                first->type == type ||
+                (types.is_record(first->type) &&
+                 ctx_.hierarchy.find_base(types.info(first->type).decl, types.info(type).decl).has_value());
+            if (copies) {
+                return initialize_from(std::move(target), type, std::move(first), out);
+            }
         }
-        return true;
+        return initialize_members(*target, type, list, range, out, std::move(first));
     }
     ctx_.report(DiagnosticFactory::cannot_convert(range, "{...}", types.name(type)));
     return false;
+}
+
+bool InitializerBinder::initialize_members(const BExpr& target, TypeRef type, const ast::InitList& list,
+                                           SourceRange range, std::vector<BStmt>& out, BExprPtr first) {
+    const TypeTable& types = ctx_.types;
+    const auto& items = list.elements;
+    const auto bases = types.record(type).bases;  // copies: binding may add types
+    const auto fields = types.record(type).fields;
+    // Brace elision: `std::array<int, 3> a = {1, 2, 3};` initializes the
+    // aggregate's only member, an array, from the whole list.
+    if (list.designators.empty() && bases.empty() && fields.size() == 1 && types.is_array(fields.front().type) &&
+        (items.size() != 1 || !std::holds_alternative<ast::InitList>(items.front().node))) {
+        return initialize_list(field_of(target, fields.front()), fields.front().type, list, range, out,
+                               std::move(first));
+    }
+    // One initializer per base and field, in order, or by designator.
+    if (items.size() > bases.size() + fields.size()) {
+        ctx_.report(DiagnosticFactory::too_many_initializers(range, bases.size() + fields.size(), items.size()));
+        return false;
+    }
+    std::vector<const ast::Expr*> given(fields.size(), nullptr);
+    const std::size_t for_bases = list.designators.empty() ? std::min(bases.size(), items.size()) : 0;
+    if (list.designators.empty()) {
+        for (std::size_t i = for_bases; i < items.size(); ++i) {
+            given[i - for_bases] = &items[i];
+        }
+    } else if (!designate(type, list, given)) {
+        return false;
+    }
+    if (for_bases < bases.size() || std::ranges::count(given, nullptr) > 0) {
+        out.push_back(stmt(range, BZero{LvalueCloner::clone(target), types.cells(type)}));
+    }
+    const auto initialize_with = [&](BExprPtr slot, TypeRef slot_type, const ast::Expr& item) {
+        if (const auto* sub = std::get_if<ast::InitList>(&item.node)) {
+            return initialize_list(std::move(slot), slot_type, *sub, item.range, out);
+        }
+        return initialize_element(std::move(slot), slot_type, item, out,
+                                  &item == &items.front() ? std::move(first) : nullptr);
+    };
+    for (std::size_t i = 0; i < bases.size(); ++i) {
+        auto slot = base_of(target, bases[i]);
+        if (i < for_bases ? !initialize_with(std::move(slot), bases[i].type, items[i])
+                          : !initialize_list(std::move(slot), bases[i].type, ast::InitList{}, range, out)) {
+            return false;
+        }
+    }
+    for (std::size_t i = 0; i < fields.size(); ++i) {
+        const FieldInfo& field = fields[i];
+        auto slot = field_of(target, field);
+        bool ok = true;
+        if (given[i] != nullptr) {
+            ok = initialize_with(std::move(slot), field.type, *given[i]);
+        } else if (field.default_init != nullptr) {
+            ok = initialize_default(std::move(slot), target, field, out);
+        } else if (types.is_record(field.type)) {
+            ok = default_initialize(std::move(slot), field.type, false, range, out);
+        }
+        if (!ok) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BExprPtr> args, SourceRange range,
@@ -881,7 +940,20 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
         return found;
     };
     // A class is named as in its definition, or by another name that stands for it (`typedef Base<int> Super;`).
+    std::map<const ast::MemberInit*, TypeRef> written;  // `Base<int>(3)`: with its arguments
+    for (const ast::MemberInit* const init : unused) {
+        if (init->type != nullptr) {
+            const auto type = ctx_.type_resolver->resolve_spec(*init->type);
+            if (!type) {
+                return false;
+            }
+            written[init] = type->type;
+        }
+    }
     const auto names_class = [&](const ast::MemberInit* init, std::uint32_t named) {
+        if (const auto it = written.find(init); it != written.end()) {
+            return it->second == types.record_type(named);
+        }
         if (init->name == types.record_at(named).own_name) {
             return true;
         }

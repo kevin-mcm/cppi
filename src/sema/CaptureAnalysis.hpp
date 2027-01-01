@@ -15,11 +15,13 @@
 
 namespace cppi::sema {
 
-/// Collects the names a lambda body uses.
+/// Collects the names that a lambda's body or an expression uses.
 class CaptureAnalysis {
 public:
     /// Every unqualified name used in `stmt` (variables and called names).
     [[nodiscard]] static std::set<std::string> names(const ast::Stmt& stmt);
+    /// Every unqualified name used in `expr`, also inside its lambdas.
+    [[nodiscard]] static std::set<std::string> names(const ast::Expr& expr);
 
 private:
     /// Adds the names used in a statement.

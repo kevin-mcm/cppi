@@ -140,6 +140,9 @@ bool OverloadResolver::closer(const BExpr& arg, TypeRef a, TypeRef b) const {
     if (arg.braced != nullptr) {
         return false;
     }
+    if (types.is_pointer(a) && types.is_pointer(b) && types.info(a).target == types.info(b).target) {
+        return !types.info(a).target_const && types.info(b).target_const;  // an `int*` for `int*`, and not `const int*`
+    }
     const TypeRef to_a = value_type(a);
     const TypeRef to_b = value_type(b);
     if (!types.is_record(arg.type) || types.is_record(to_a) || types.is_record(to_b)) {
@@ -397,8 +400,12 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
             }
             strictly = strictly || a.ranks[i] < b.ranks[i] || (tie && closer(*args[i], a.params[i], b.params[i]));
         }
-        // On equal conversions an ordinary function beats a template instance ([over.match.best]).
-        return strictly || (!from_template(a.callee) && from_template(b.callee));
+        if (strictly || !from_template(b.callee)) {
+            return strictly;
+        }
+        // On equal conversions an ordinary function beats a template instance, and the instance of a
+        // template that is for less, the one of another ([over.match.best]).
+        return !from_template(a.callee) || ctx_.templates->more_specialized(a.callee.id, b.callee.id);
     };
     for (const Viable& v : viable) {
         const bool best = std::all_of(viable.begin(), viable.end(),

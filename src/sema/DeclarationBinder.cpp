@@ -6,6 +6,7 @@
 
 #include "sema/DeclarationBinder.hpp"
 
+#include "sema/CaptureAnalysis.hpp"
 #include "sema/ExpressionBinder.hpp"
 #include "sema/InitializerBinder.hpp"
 #include "sema/InsideClass.hpp"
@@ -288,9 +289,10 @@ bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::Var
     }
 
     // Copy elision: `T x = T(...)` or `T x = make()` builds the object right
-    // in x's place; the temporary's slot becomes the variable.
+    // in x's place; the temporary's slot becomes the variable. A value that names the variable itself
+    // (`std::function<int(int)> f = [&](int n) { return f(n - 1); };`) needs it declared first.
     if (!bound_init && !reference && types.is_record(type) && var.style == ast::InitStyle::Copy && var.init &&
-        !std::holds_alternative<ast::InitList>(var.init->node)) {
+        !std::holds_alternative<ast::InitList>(var.init->node) && !CaptureAnalysis::names(*var.init).contains(name)) {
         bound_init = ctx_.expressions->bind(*var.init);
         if (!bound_init) {
             poison_name();
@@ -597,9 +599,6 @@ void DeclarationBinder::initialize_once(std::vector<BStmt> statements, SourceRan
 }
 
 std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var) {
-    if (!ctx_.features.allow(Feature::ClassTemplateDeduction, spec.range)) {
-        return std::nullopt;
-    }
     const auto* list = var.init ? std::get_if<ast::InitList>(&var.init->node) : nullptr;
     std::vector<const ast::Expr*> written;
     if (list != nullptr) {
@@ -612,7 +611,15 @@ std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec&
     for (const ast::Expr& e : var.args) {
         written.push_back(&e);
     }
-    // Bound only for their types: the variable binds them again once it has its own.
+    return deduce_class(spec, written, list != nullptr);
+}
+
+std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec& spec,
+                                                            const std::vector<const ast::Expr*>& written, bool braced) {
+    if (!ctx_.features.allow(Feature::ClassTemplateDeduction, spec.range)) {
+        return std::nullopt;
+    }
+    // Bound only for their types: the object binds them again once it has its own.
     const std::size_t temps_mark = ctx_.fn->temporaries.size();
     std::vector<BExprPtr> args;
     args.reserve(written.size());
@@ -624,7 +631,7 @@ std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec&
     if (std::ranges::any_of(args, [](const BExprPtr& arg) { return arg == nullptr; })) {
         return std::nullopt;
     }
-    const auto type = ctx_.templates->deduce_class(spec, args, list != nullptr);
+    const auto type = ctx_.templates->deduce_class(spec, args, braced);
     ctx_.statements->drop_temporaries(temps_mark);
     if (!type) {
         return std::nullopt;
@@ -866,12 +873,18 @@ std::optional<DeclarationBinder::Signature> DeclarationBinder::resolve_signature
     bool seen_default = false;
     std::size_t next_auto = 0;
     for (const auto& p : decl.params) {
+        if (p.is_pack) {  // outside a template: an instance has a parameter for each element
+            ctx_.report(DiagnosticFactory::nothing_to_expand(p.range));
+            ok = false;
+            continue;
+        }
         std::optional<ResolvedType> resolved;
         if (generic_autos_ != nullptr && p.type.name == "auto" && next_auto < generic_autos_->size()) {
             // A generic lambda's `auto x`, `const auto& x`: the deduced type.
             ResolvedType base;
-            base.type = (*generic_autos_)[next_auto++];
-            base.is_const = p.type.is_const;
+            const TypeRef deduced = (*generic_autos_)[next_auto++];
+            base.type = types.plain(deduced);
+            base.is_const = p.type.is_const || types.is_const(deduced);
             resolved = ctx_.type_resolver->apply(base, p.declarator);
         } else {
             resolved = ctx_.type_resolver->resolve(p.type, p.declarator);
@@ -921,6 +934,18 @@ std::optional<DeclarationBinder::Signature> DeclarationBinder::resolve_signature
         return std::nullopt;
     }
     return sig;
+}
+
+std::optional<std::pair<std::vector<TypeRef>, TypeRef>> DeclarationBinder::signature(const ast::FunctionDecl& decl) {
+    const auto sig = resolve_signature(decl, false);
+    if (!sig) {
+        return std::nullopt;
+    }
+    std::vector<TypeRef> params;
+    for (const ParamInfo& param : sig->params) {
+        params.push_back(param.type);
+    }
+    return std::pair{std::move(params), sig->return_type};
 }
 
 std::optional<TypeRef> DeclarationBinder::return_type_of(const ast::FunctionDecl& decl) {
@@ -1246,6 +1271,28 @@ std::optional<std::uint32_t> DeclarationBinder::instantiate_method(std::uint32_t
         define_body(id, &decl);
     }
     return id;
+}
+
+bool DeclarationBinder::specialize_method(std::uint32_t record, const ast::FunctionDecl& decl) {
+    const auto id = find_declared(record, decl, false);
+    if (!id) {
+        return false;
+    }
+    FunctionInfo& fn = ctx_.functions[*id];
+    if (!fn.instance || ctx_.program.functions[*id].defined) {  // what the template makes is in use already
+        ctx_.report(DiagnosticFactory::redefinition(decl.declarator.range, fn.display));
+        return false;
+    }
+    if (!decl.body) {
+        return true;
+    }
+    for (std::size_t i = 0; i < fn.params.size(); ++i) {
+        fn.params[i].name = decl.params[i].declarator.name;
+    }
+    fn.instance = false;
+    ctx_.bodies->drop(*id);
+    define_body(*id, &decl);
+    return true;
 }
 
 void DeclarationBinder::define_out_of_class(const ast::FunctionDecl& decl, SourceRange range) {
@@ -1668,11 +1715,12 @@ bool DeclarationBinder::before_script(F bind) {
 }
 
 bool DeclarationBinder::declare_static_member(std::uint32_t record, const ast::FieldDecl& field,
-                                              const ast::VarDeclarator& var, std::vector<BStmt>* out) {
+                                              const ast::VarDeclarator& var, std::vector<BStmt>* out, bool instance) {
     const SourceRange range = var.declarator.range;
     if (out == nullptr) {
-        return before_script(
-            [&](std::vector<BStmt>& statements) { return declare_static_member(record, field, var, &statements); });
+        return before_script([&](std::vector<BStmt>& statements) {
+            return declare_static_member(record, field, var, &statements, true);
+        });
     }
     if (ctx_.fn == nullptr || ctx_.fn->function != 0 || !ctx_.symbols.at_global_scope()) {
         ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "static data member of a local class"));
@@ -1705,8 +1753,8 @@ bool DeclarationBinder::declare_static_member(std::uint32_t record, const ast::F
     declared->member_of = record;
     declared->member_access = static_cast<std::uint8_t>(field.access);
     // Objects of class type are built by the definition outside the class (`Clock Game::clock(60);`).
-    statics_[declared] =
-        StaticMember{record, display, range, has_init, !has_init && ctx_.types.is_record(declared->type)};
+    statics_[declared] = StaticMember{
+        record, display, range, has_init, !has_init && ctx_.types.is_record(declared->type), instance, false};
     return true;
 }
 
@@ -1782,8 +1830,49 @@ void DeclarationBinder::define_template_static(std::uint32_t record, const ast::
                                                  var.declarator.name, std::nullopt));
         return;
     }
+    if (statics_.at(member).specialized) {
+        return;
+    }
     before_script(
         [&](std::vector<BStmt>& statements) { return initialize_static_member(*member, spec, var, statements); });
+    statics_.at(member).by_template = true;
+}
+
+bool DeclarationBinder::specialize_static(std::uint32_t record, const ast::TypeSpec& spec,
+                                          const ast::VarDeclarator& var) {
+    Symbol* const member = ctx_.types.record_at(record).statics->find(var.declarator.name);
+    if (member == nullptr || !statics_.contains(member)) {
+        ctx_.report(DiagnosticFactory::no_member(var.declarator.range, ctx_.types.record_at(record).name,
+                                                 var.declarator.name, std::nullopt));
+        return false;
+    }
+    StaticMember& info = statics_.at(member);
+    if (info.by_template && !info.specialized && !info.needs_construction) {
+        info.defined = false;  // the value of the template is not for this one
+    }
+    info.specialized = true;
+    return before_script(
+        [&](std::vector<BStmt>& statements) { return initialize_static_member(*member, spec, var, statements); });
+}
+
+Symbol DeclarationBinder::template_variable(const ast::DeclStmt& decl, const std::string& name) {
+    ast::VarDeclarator var = decl.vars.front();
+    var.declarator.name = name;  // in its value, `depth<T>` is the template
+    var.declarator.scope.clear();
+    const bool ok = before_script([&](std::vector<BStmt>& statements) {
+        std::vector<BStmt>* out = &statements;
+        if (declare_object(decl.type, var, var.declarator.range, out, nullptr, true)) {
+            return true;
+        }
+        statements.clear();
+        return false;
+    });
+    if (const Symbol* const made = ok ? ctx_.symbols.current().find(name) : nullptr) {
+        return *made;
+    }
+    Symbol wrong;
+    wrong.kind = SymbolKind::Poisoned;
+    return wrong;
 }
 
 bool DeclarationBinder::initialize_static_member(Symbol& member, const ast::TypeSpec& spec,
@@ -1855,7 +1944,7 @@ bool DeclarationBinder::overrides(std::uint32_t candidate, std::uint32_t functio
 
 void DeclarationBinder::bind_record(const ast::RecordDef& def, std::vector<BStmt>* out, const Membership* member) {
     std::optional<ClassNames> around;
-    if (!def.scope.empty()) {  // `struct Engine::Parts { ... };`: declared in the class, defined outside
+    if (!def.scope.empty() && !def.arguments) {  // `struct Engine::Parts { ... };`: declared in the class
         const auto outer = ctx_.type_resolver->find_class(def.scope, nullptr, def.name_range);
         if (!outer) {
             return;
@@ -1955,6 +2044,10 @@ std::optional<std::uint32_t> DeclarationBinder::declare_record(const ast::Record
 void DeclarationBinder::bind_bases(std::uint32_t record, const ast::RecordDef& def) {
     TypeTable& types = ctx_.types;
     for (const auto& base : def.bases) {
+        if (!base.expands.empty()) {
+            ctx_.report(DiagnosticFactory::nothing_to_expand(base.range));
+            continue;
+        }
         const auto resolved = ctx_.type_resolver->resolve_spec(base.type);
         if (!resolved) {
             continue;
@@ -2076,12 +2169,13 @@ void DeclarationBinder::bind_member_type(std::uint32_t record, const ast::Member
                        }
                    },
                    [&](const ast::TemplateDecl& t) {
+                       ctx_.templates->declare(t, declaration.range, record);
                        if (const auto* const inner = std::get_if<ast::RecordDef>(&t.inner->node)) {
-                           ctx_.templates->declare(t, declaration.range, record);
                            belongs(inner->name);
                        } else if (const auto* const alias = std::get_if<ast::AliasDecl>(&t.inner->node)) {
-                           ctx_.templates->declare(t, declaration.range, record);
                            belongs(alias->name);
+                       } else if (const auto* const vars = std::get_if<ast::DeclStmt>(&t.inner->node)) {
+                           belongs(vars->vars.front().declarator.name);
                        }
                    },
                    [](const auto&) {},
@@ -2755,6 +2849,7 @@ void DeclarationBinder::bind_alias(const ast::AliasDecl& alias, SourceRange rang
     }
     Symbol t = ctx_.type_symbol(resolved->type);
     t.range = range;
+    t.is_const = resolved->is_const;  // `using Fixed = const int;`
     if (scope.add(alias.name, t) == nullptr) {
         ctx_.report(DiagnosticFactory::redefinition(range, alias.name));
     }

@@ -17,6 +17,7 @@
 #include "sema/UsingBinder.hpp"
 #include "support/DiagnosticFactory.hpp"
 #include "support/Overloaded.hpp"
+#include "support/Trial.hpp"
 
 #include <algorithm>
 #include <set>
@@ -233,7 +234,9 @@ void StatementBinder::bind_other(const ast::Stmt& stmt, std::vector<BStmt>*& out
                            ctx_.declarations->bind_variables(*object, range, out);
                            return;
                        }
-                       if (at_top_level(range, "function definition")) {
+                       if (f.decl.is_guide) {
+                           ctx_.templates->declare_guide(stmt, {}, range);
+                       } else if (at_top_level(range, "function definition")) {
                            ctx_.declarations->bind_function(f.decl, range);
                        }
                    },
@@ -591,9 +594,11 @@ BExprPtr StatementBinder::braced_range(const ast::InitList& list, SourceRange ra
     for (const auto& item : list.elements) {
         // A trial: only the type matters, so nothing it reports or creates stays.
         const std::size_t mark = ctx_.fn->temporaries.size();
-        ctx_.sink.mute();
-        auto bound = ctx_.expressions->to_rvalue(ctx_.expressions->bind(item));
-        ctx_.sink.unmute();
+        BExprPtr bound;
+        {
+            const detail::Trial trial(ctx_.sink);
+            bound = ctx_.expressions->to_rvalue(ctx_.expressions->bind(item));
+        }
         ctx_.fn->temporaries.erase(ctx_.fn->temporaries.begin() + static_cast<std::ptrdiff_t>(mark),
                                    ctx_.fn->temporaries.end());
         if (!bound || (element && *element != bound->type)) {

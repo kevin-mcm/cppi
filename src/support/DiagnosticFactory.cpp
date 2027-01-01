@@ -378,6 +378,23 @@ Diagnostic DiagnosticFactory::not_polymorphic(SourceRange range, const std::stri
     return make(DiagCode::NotPolymorphic, range, {{"class", name}});
 }
 
+Diagnostic DiagnosticFactory::pack_not_expanded(SourceRange range, const std::string& name) {
+    return make(DiagCode::PackNotExpanded, range, {{"name", name}});
+}
+
+Diagnostic DiagnosticFactory::nothing_to_expand(SourceRange range) {
+    return make(DiagCode::NothingToExpand, range, {});
+}
+
+Diagnostic DiagnosticFactory::pack_sizes_differ(SourceRange range, std::size_t first, std::size_t second) {
+    return make(DiagCode::PackSizesDiffer, range,
+                {{"first", std::to_string(first)}, {"second", std::to_string(second)}});
+}
+
+Diagnostic DiagnosticFactory::empty_fold(SourceRange range, const std::string& op) {
+    return make(DiagCode::EmptyFold, range, {{"op", op}});
+}
+
 Diagnostic DiagnosticFactory::deprecated_function(SourceRange range, const std::string& function,
                                                   const std::string& reason) {
     std::vector<DiagArg> args{{"function", function}};

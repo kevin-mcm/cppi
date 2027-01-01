@@ -93,9 +93,10 @@ public:
     [[nodiscard]] Symbol type_symbol(TypeRef type) const {
         Symbol symbol;
         symbol.kind = SymbolKind::Type;
-        symbol.type = type;
-        if (types.is_record(type)) {
-            symbol.scope = types.record(type).statics;
+        symbol.type = types.plain(type);
+        symbol.is_const = types.is_const(type);
+        if (types.is_record(symbol.type)) {
+            symbol.scope = types.record(symbol.type).statics;
         }
         return symbol;
     }

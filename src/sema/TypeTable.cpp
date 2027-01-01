@@ -50,6 +50,25 @@ std::int64_t TypeTable::template_value_of(TypeRef value) const {
     return static_cast<std::int64_t>((std::uint64_t{t.decl} << 32) | t.count);
 }
 
+TypeRef TypeTable::const_of(TypeRef type) {
+    return is_const(type) || is_reference(type) ? type : intern(TypeInfo{TypeKind::Const, type, false, 0, 0});
+}
+
+TypeRef TypeTable::pack_of(const std::vector<TypeRef>& elements) {
+    if (const auto it = pack_types_.find(elements); it != pack_types_.end()) {
+        return it->second;
+    }
+    std::uint32_t depth = 0;
+    for (const TypeRef element : elements) {
+        depth = std::max(depth, types_[element].depth);
+    }
+    const auto ref = static_cast<TypeRef>(types_.size());
+    types_.push_back(TypeInfo{TypeKind::Pack, 0, false, 0, static_cast<std::uint32_t>(packs_.size()), depth});
+    packs_.push_back(elements);
+    pack_types_.emplace(elements, ref);
+    return ref;
+}
+
 TypeRef TypeTable::function_type(TypeRef result, const std::vector<TypeRef>& params) {
     auto key = std::pair{result, params};
     if (auto it = function_types_.find(key); it != function_types_.end()) {
@@ -163,6 +182,14 @@ std::string TypeTable::name(TypeRef type) const {
             }
             return std::to_string(value);
         }
+        case TypeKind::Const: return is_pointer(t.target) ? name(t.target) + " const" : "const " + name(t.target);
+        case TypeKind::Pack: {
+            std::string out;
+            for (const TypeRef element : packs_[t.decl]) {
+                out += (out.empty() ? "" : ", ") + name(element);
+            }
+            return out;
+        }
     }
     return "<error>";
 }
@@ -173,7 +200,9 @@ std::uint32_t TypeTable::cells(TypeRef type) const {
         case TypeKind::Error:
         case TypeKind::Void:
         case TypeKind::Function:
+        case TypeKind::Pack:
         case TypeKind::TemplateValue: return 0;
+        case TypeKind::Const: return cells(t.target);
         case TypeKind::Array: return t.count * cells(t.target);
         case TypeKind::Record: return records_[t.decl].size;
         default: return 1;
@@ -193,7 +222,9 @@ std::uint32_t TypeTable::byte_size(TypeRef type) const {
         case TypeKind::Error:
         case TypeKind::TemplateValue:
         case TypeKind::Function:
+        case TypeKind::Pack:
         case TypeKind::Void: return 0;
+        case TypeKind::Const: return byte_size(t.target);
         case TypeKind::Bool:
         case TypeKind::Char:
         case TypeKind::UChar: return 1;
@@ -217,6 +248,7 @@ std::uint32_t TypeTable::byte_size(TypeRef type) const {
 std::uint32_t TypeTable::byte_align(TypeRef type) const {
     const TypeInfo& t = types_[type];
     switch (t.kind) {
+        case TypeKind::Const:
         case TypeKind::Array: return byte_align(t.target);
         case TypeKind::Record: return records_[t.decl].byte_align;
         default: {

@@ -37,9 +37,9 @@ public:
 
     /// `T x = expr;`
     bool initialize_expr(BExprPtr target, TypeRef type, const ast::Expr& init, std::vector<BStmt>& out);
-    /// `T x = {a, b};` / `T x{a, b};`
+    /// `T x = {a, b};` / `T x{a, b};`. `first`: the first element, if it is bound already.
     bool initialize_list(BExprPtr target, TypeRef type, const ast::InitList& list, SourceRange range,
-                         std::vector<BStmt>& out);
+                         std::vector<BStmt>& out, BExprPtr first = nullptr);
     /// From an already bound expression (natural category).
     bool initialize_from(BExprPtr target, TypeRef type, BExprPtr value, std::vector<BStmt>& out);
     /// Runs a constructor (or aggregate/default initialization) with `args`.
@@ -112,7 +112,15 @@ private:
     /// (`given[i]` is field i's initializer, or null); false after reporting.
     bool designate(TypeRef type, const ast::InitList& list, std::vector<const ast::Expr*>& given);
     /// One element of a braced list into a scalar `type` (narrowing is an error, C++11).
-    bool initialize_element(BExprPtr target, TypeRef type, const ast::Expr& item, std::vector<BStmt>& out);
+    /// `bound`: `item`, if it is bound already.
+    bool initialize_element(BExprPtr target, TypeRef type, const ast::Expr& item, std::vector<BStmt>& out,
+                            BExprPtr bound = nullptr);
+    /// `{1, 2}` for an aggregate: a value for each base (C++17) and each field, in order, or for the
+    /// fields that it names. `first`: the first value, if it is bound already.
+    bool initialize_members(const BExpr& target, TypeRef type, const ast::InitList& list, SourceRange range,
+                            std::vector<BStmt>& out, BExprPtr first);
+    /// True for a class that a list gives its bases and fields to, without a constructor.
+    [[nodiscard]] bool is_aggregate(TypeRef type) const;
     /// `type` is std::initializer_list<element_type>: the elements go into a
     /// temporary array and `target` points at it.
     bool initialize_initializer_list(BExprPtr target, TypeRef type, TypeRef element_type, const ast::InitList& list,

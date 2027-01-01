@@ -130,6 +130,8 @@ void CodeGenerator::build_metadata() {
             case TypeKind::Error:
             case TypeKind::TemplateValue:
             case TypeKind::Function:
+            case TypeKind::Const:
+            case TypeKind::Pack:
             case TypeKind::Void: m.kind = ValueKind::Void; break;
             case TypeKind::Bool: m.kind = ValueKind::Bool; break;
             case TypeKind::Char: m.kind = ValueKind::Char; break;

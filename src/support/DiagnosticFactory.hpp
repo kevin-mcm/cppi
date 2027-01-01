@@ -211,6 +211,14 @@ public:
     /// DiagCode::DeprecatedFunction (E0245); warning; args: function, [reason].
     [[nodiscard]] static Diagnostic deprecated_function(SourceRange range, const std::string& function,
                                                         const std::string& reason);
+    /// DiagCode::PackNotExpanded (E0247); args: name.
+    [[nodiscard]] static Diagnostic pack_not_expanded(SourceRange range, const std::string& name);
+    /// DiagCode::NothingToExpand (E0248).
+    [[nodiscard]] static Diagnostic nothing_to_expand(SourceRange range);
+    /// DiagCode::PackSizesDiffer (E0249); args: first, second.
+    [[nodiscard]] static Diagnostic pack_sizes_differ(SourceRange range, std::size_t first, std::size_t second);
+    /// DiagCode::EmptyFold (E0250); args: op.
+    [[nodiscard]] static Diagnostic empty_fold(SourceRange range, const std::string& op);
 
     // --- 5xx undefined behavior ----------------------------------------------
     /// Any 5xx diagnostic whose only arguments are given here.

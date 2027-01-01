@@ -14,6 +14,7 @@
 /// @date 2026-10-08
 
 #include "ast/FeatureUse.hpp"
+#include "ast/NodePtr.hpp"
 #include "ast/Unsupported.hpp"
 
 #include <cppi/SourceRange.hpp>
@@ -30,7 +31,7 @@ namespace cppi::ast {
 /// Forward declaration: expressions nest.
 struct Expr;
 /// Owning pointer to a sub-expression (null when absent).
-using ExprPtr = std::unique_ptr<Expr>;
+using ExprPtr = NodePtr<Expr>;
 
 // --- Types as written in the source ------------------------------------------
 
@@ -88,6 +89,8 @@ struct Declarator {
     std::shared_ptr<TypeSpec> scope_class;  ///< `int Counter<T>::count = 0;`: see TypeSpec::scope_class
     std::vector<DeclaratorPart> parts;      ///< outermost first
     std::vector<std::string> bindings;      ///< structured binding `auto [x, y]` (C++17)
+    /// `same<double>` in `template <> bool same<double>(double a, double b)`: what it is written for.
+    std::optional<std::vector<TypeDesc>> arguments;
 };
 
 /// A complete type written in an expression: `(int)x`, `sizeof(Point)`.
@@ -102,6 +105,9 @@ struct TypeDesc {
     /// A template argument that reads as a type and as an expression (`twice(N)`
     /// in `Box<twice(N)>`): the expression, for a parameter that takes a value.
     std::shared_ptr<Expr> value_reading;
+    /// `Ts...`, `Box<Ts>...`: one argument for each element of the packs that it names (C++11).
+    /// Here, what it names; empty if it is one argument.
+    std::vector<std::string> expands;
 };
 
 // --- Operators ------------------------------------------------------------------
@@ -329,11 +335,30 @@ struct CastExpr {
     ExprPtr operand;
 };
 
-/// `sizeof(Type)` or `sizeof expr`.
+/// `sizeof(Type)`, `sizeof expr` or `sizeof...(Ts)`.
 struct SizeofExpr {
     /// When the operand is a type.
     std::optional<TypeDesc> type;
-    ExprPtr operand;  ///< when the operand is an expression
+    ExprPtr operand;   ///< when the operand is an expression
+    std::string pack;  ///< `sizeof...(Ts)` (C++11): the pack
+};
+
+/// `twice(args)...` (C++11): `pattern` once for each element of the packs that it names.
+struct PackExpansion {
+    /// What is repeated.
+    std::shared_ptr<Expr> pattern;
+    /// What it names: some of them are packs.
+    std::vector<std::string> names;
+};
+
+/// `(args + ...)`, `(std::cout << ... << args)` (C++17): the elements of a pack with an operator between them.
+struct FoldExpr {
+    /// The operator.
+    BinaryOp op = BinaryOp::Add;
+    ExprPtr left;                          ///< what is before the `...`, or null: `(... - args)`
+    ExprPtr right;                         ///< what is after the `...`, or null: `(args - ...)`
+    std::vector<std::string> left_names;   ///< what `left` names: if one is a pack, `left` is what is repeated
+    std::vector<std::string> right_names;  ///< the same of `right`
 };
 
 /// `{1, 2, 3}`: only valid as an initializer.
@@ -369,6 +394,7 @@ struct LambdaCapture {
     ExprPtr init;  ///< `[n = 3]` (C++14)
     /// Where the capture is written.
     SourceRange range;
+    std::vector<std::string> expands = {};  ///< `[xs...]`, `[...ys = xs]` (C++20): see TypeDesc::expands
 };
 
 /// A lambda expression (C++11).
@@ -401,7 +427,8 @@ struct Expr {
     /// The node itself.
     std::variant<IntLiteral, FloatLiteral, BoolLiteral, CharLiteral, StringLiteral, NullptrLiteral, Identifier,
                  CallExpr, UnaryExpr, BinaryExpr, AssignExpr, IncDecExpr, ConditionalExpr, SubscriptExpr, MemberExpr,
-                 CastExpr, SizeofExpr, InitList, ThisExpr, NewExpr, DeleteExpr, LambdaExpr, RequiresExpr, Unsupported>
+                 CastExpr, SizeofExpr, InitList, ThisExpr, NewExpr, DeleteExpr, LambdaExpr, RequiresExpr, PackExpansion,
+                 FoldExpr, Unsupported>
         node;
     bool parenthesized = false;  ///< `(x)`: only `decltype` tells it from `x`
 };

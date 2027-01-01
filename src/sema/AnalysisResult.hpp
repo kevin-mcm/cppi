@@ -58,7 +58,7 @@ struct BoundProgram {
     std::deque<BoundFunction> functions;  ///< [0] is the script (a deque: references stay valid)
     /// Size of the global area.
     std::uint32_t global_cells = 0;
-    /// It uses the library of threads (see library::Prelude::concurrency()).
+    /// It uses the library of threads (see library::LibraryParts::concurrency()).
     bool threads = false;
     /// Global variables, for debuggers.
     std::vector<GlobalDebug> globals;
