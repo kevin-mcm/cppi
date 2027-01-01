@@ -157,6 +157,8 @@ private:
     [[nodiscard]] bool same_params(const std::vector<ParamInfo>& a, const std::vector<ParamInfo>& b) const;
     /// `void Point::move() { ... }`: defines a member function declared in its class.
     void define_out_of_class(const ast::FunctionDecl& decl, SourceRange range);
+    /// `std::pair p(1, 2.5);`: the class its initializer makes (C++17), or nullopt after reporting why.
+    std::optional<ResolvedType> deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var);
     /// The names of `auto [a, b] = ...` refer into the hidden variable `whole`.
     bool bind_structured(const Symbol& whole, const ast::VarDeclarator& var, SourceRange range,
                          std::vector<BStmt>& out);
@@ -179,6 +181,9 @@ private:
     /// Declares a static data member inside its class.
     bool declare_static_member(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
                                std::vector<BStmt>* out);
+    /// `static const long num = Num;` in an instance of a class template (only constants are supported).
+    bool declare_template_constant(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
+                                   const std::string& display);
     /// `int Counter::count = 0;`: defines a static data member outside its class.
     bool define_static_member(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
                               std::vector<BStmt>*& out);
@@ -241,6 +246,8 @@ private:
     AnalysisContext& ctx_;
     /// See global_cleanup().
     std::vector<BStmt> global_cleanup_;
+    /// What gives their values to the static constants of class template instances.
+    std::vector<BStmt> template_constants_;
     /// Static data members, by symbol.
     std::map<const Symbol*, StaticMember> statics_;
     /// The player's `main`, if declared.

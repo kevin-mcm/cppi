@@ -113,8 +113,10 @@ public:
     [[nodiscard]] std::optional<std::string> qualified_name(std::string_view name, bool (*filter)(const Symbol&)) const;
 
 private:
-    /// `name` declared in `scope` or in a namespace it uses.
-    [[nodiscard]] static Symbol* find_in(Scope& scope, std::string_view name);
+    /// `name` declared in `scope`, in a namespace it uses, or in one that that one uses...
+    [[nodiscard]] static Symbol* find_in(Scope& scope, std::string_view name, int depth = 0);
+    /// Longest chain of `using namespace` that is followed (two namespaces can use each other).
+    static constexpr int kMaxUsings = 8;
 
     std::deque<Scope> owned_;       // global, function and block scopes (stack discipline)
     std::deque<Scope> namespaces_;  // persistent

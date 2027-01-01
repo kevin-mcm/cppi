@@ -70,6 +70,12 @@ public:
 
     /// `Box<int>`, `std::vector<int>`.
     [[nodiscard]] std::optional<TypeRef> instantiate_type(const ast::TypeSpec& spec);
+    /// True if `spec` is the name of a class template without its `<...>` (`std::pair`).
+    [[nodiscard]] bool lacks_arguments(const ast::TypeSpec& spec);
+    /// The instance of the class template `spec` whose constructor takes `args`: `std::pair(1, 2.5)`
+    /// is a `std::pair<int, double>` (C++17). `braced`: the arguments come in a list, `{1, 2, 3}`.
+    [[nodiscard]] std::optional<TypeRef> deduce_class(const ast::TypeSpec& spec, const std::vector<BExprPtr>& args,
+                                                      bool braced);
     /// `max<int>(a, b)` or `max(a, b)` for a function template.
     [[nodiscard]] BExprPtr call(const ast::CallExpr& call, std::vector<BExprPtr> args, SourceRange range);
     /// "text": an array of chars in static storage.

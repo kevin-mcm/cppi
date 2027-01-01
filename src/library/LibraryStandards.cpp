@@ -37,8 +37,13 @@ constexpr Entry kTable[] = {
     {"any_of", Standard::Cpp11},
     {"none_of", Standard::Cpp11},
     {"find_if_not", Standard::Cpp11},
-    // C++14
+    {"vector::emplace_back", Standard::Cpp11},
+    {"queue::emplace", Standard::Cpp11},
+    {"stack::emplace", Standard::Cpp11},
+    {"priority_queue::emplace", Standard::Cpp11},
+    // C++14: the names of a namespace have its standard, unless they have their own.
     {"make_unique", Standard::Cpp14},
+    {"literals", Standard::Cpp14},
     // C++17
     {"optional", Standard::Cpp17},
     {"nullopt", Standard::Cpp17},

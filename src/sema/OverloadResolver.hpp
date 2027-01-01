@@ -61,9 +61,23 @@ public:
     /// True if conversion_operator() finds one.
     [[nodiscard]] bool converts_by_operator(TypeRef record, TypeRef target, bool allow_explicit) const;
 
+    /// The conversion operator of `record` whose result the reference `param` can
+    /// refer to (`operator T&()`).
+    [[nodiscard]] std::optional<std::uint32_t> reference_operator(TypeRef record, TypeRef param) const;
+
     /// Can a constructor of `record` build one from `arg` (without another
     /// user-defined conversion)?
     [[nodiscard]] bool converts_by_constructor(const BExpr& arg, TypeRef record) const;
+
+    /// converts_by_constructor(), or a conversion operator of `arg` that gives a `record`.
+    [[nodiscard]] bool converts_to_record(const BExpr& arg, TypeRef record) const;
+    /// T, for `T&` and for T.
+    [[nodiscard]] TypeRef value_type(TypeRef type) const;
+
+    /// Of two parameters that `arg` reaches with the same rank: is `a` the better one
+    /// ([over.ics.rank])? `T&&` is, for a value; `T&` against `const T&`; and the shorter
+    /// way from what the same conversion operator returns.
+    [[nodiscard]] bool closer(const BExpr& arg, TypeRef a, TypeRef b) const;
 
     /// "int, double, Point".
     [[nodiscard]] std::string describe(const std::vector<BExprPtr>& args) const;

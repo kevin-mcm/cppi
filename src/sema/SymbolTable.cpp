@@ -8,12 +8,15 @@
 
 namespace cppi::sema {
 
-Symbol* SymbolTable::find_in(Scope& scope, std::string_view name) {
+Symbol* SymbolTable::find_in(Scope& scope, std::string_view name, int depth) {
     if (Symbol* s = scope.find(name)) {
         return s;
     }
+    if (depth >= kMaxUsings) {
+        return nullptr;
+    }
     for (Scope* used : scope.usings()) {
-        if (Symbol* s = used->find(name)) {
+        if (Symbol* s = find_in(*used, name, depth + 1)) {
             return s;
         }
     }

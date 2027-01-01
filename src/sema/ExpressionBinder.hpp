@@ -57,6 +57,9 @@ public:
     /// Calls the conversion operator `function` on `object`.
     [[nodiscard]] BExprPtr call_conversion(BExprPtr object, std::uint32_t function);
 
+    /// `object` turned into a `to` by its conversion operator, if that is how a class becomes
+    /// one; otherwise `object` as it is (the right type already, or a constructor's argument).
+    [[nodiscard]] BExprPtr convert_object(BExprPtr object, TypeRef to);
     /// What a callee receives for a parameter of type `param`.
     [[nodiscard]] BExprPtr as_argument(BExprPtr arg, TypeRef param);
 

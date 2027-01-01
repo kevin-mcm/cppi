@@ -550,6 +550,12 @@ bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BEx
         return false;
     }
 
+    if (args.size() == 1) {
+        args.front() = ctx_.expressions->convert_object(std::move(args.front()), type);
+        if (!args.front()) {
+            return false;
+        }
+    }
     // Copying from an object of the same class (or a derived one) uses the
     // implicit member-wise copy unless the class declares a copy constructor.
     const bool copy_source = args.size() == 1 && types.is_record(args.front()->type) &&
@@ -749,6 +755,12 @@ bool InitializerBinder::bind_reference(BExprPtr slot, TypeRef reference_type, co
         return false;
     }
     const SourceRange range = value->range;
+    if (ctx_.overloads->reference_operator(value->type, reference_type) || types.is_record(ref.target)) {
+        value = ctx_.expressions->convert_object(std::move(value), ref.target);
+        if (!value) {
+            return false;
+        }
+    }
     if (value->lvalue && types.is_record(value->type) && value->type != ref.target && types.is_record(ref.target) &&
         ctx_.hierarchy.find_base(types.info(value->type).decl, types.info(ref.target).decl)) {
         value = ctx_.expressions->base_subobject(std::move(value), types.info(ref.target).decl);

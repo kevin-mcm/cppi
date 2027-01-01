@@ -307,9 +307,9 @@ void StatementBinder::bind_using(const ast::UsingDecl& u, SourceRange range) {
 
 bool StatementBinder::bind_in_place(const ast::CallExpr& call, SourceRange range, std::vector<BStmt>& out) {
     const bool construct = call.callee == "__cppi_construct" || call.callee == "__cppi_construct_moved";
-    // __cppi_construct(p) value-initializes *p; the others take exactly their arguments.
-    const bool arity = call.callee == "__cppi_construct" ? (call.args.size() == 1 || call.args.size() == 2)
-                                                         : call.args.size() == (construct ? 2U : 1U);
+    // __cppi_construct(p, a, b...) is T(a, b...); the others take exactly their arguments.
+    const bool arity =
+        call.callee == "__cppi_construct" ? !call.args.empty() : call.args.size() == (construct ? 2U : 1U);
     if (ctx_.library_depth == 0 || !call.scope.empty() || !call.template_args.empty() ||
         (!construct && call.callee != "__cppi_destroy") || !arity) {
         return false;
@@ -340,21 +340,19 @@ bool StatementBinder::bind_in_place(const ast::CallExpr& call, SourceRange range
         out.push_back(wrap(range, BUninit{std::move(target), std::max<std::uint32_t>(1, types.cells(type))}));
         return true;
     }
-    if (call.args.size() == 1) {
-        ctx_.initializers->construct(std::move(target), type, {}, range, out);  // value-initialized: T()
-        return true;
-    }
     const std::size_t mark = ctx_.fn->temporaries.size();
-    auto value = ctx_.expressions->bind(call.args.back());
-    if (!value) {
-        drop_temporaries(mark);
-        return true;
+    std::vector<BExprPtr> args;  // none: value-initialized, T()
+    for (auto it = call.args.begin() + 1; it != call.args.end(); ++it) {
+        auto value = ctx_.expressions->bind(*it);
+        if (!value) {
+            drop_temporaries(mark);
+            return true;
+        }
+        if (call.callee == "__cppi_construct_moved" && value->lvalue) {
+            value->expiring = true;  // like std::move(value): T(T&&) if T has one
+        }
+        args.push_back(std::move(value));
     }
-    if (call.callee == "__cppi_construct_moved" && value->lvalue) {
-        value->expiring = true;  // like std::move(value): T(T&&) if T has one
-    }
-    std::vector<BExprPtr> args;
-    args.push_back(std::move(value));
     ctx_.initializers->construct(std::move(target), type, std::move(args), range, out);
     for (auto& cleanup : release_temporaries(mark)) {
         out.push_back(std::move(cleanup));

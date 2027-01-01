@@ -108,6 +108,8 @@ enum class Feature : std::uint8_t {
     VariadicMacros,             ///< C++11: `#define LOG(...)` and `__VA_ARGS__`
     VaOpt,                      ///< C++20: `__VA_OPT__`
     Elifdef,                    ///< C++23: `#elifdef` and `#elifndef`
+    UserDefinedLiterals,        ///< C++11: `100ms`, `"text"s` and the `operator""_km` of a program
+    ClassTemplateDeduction,     ///< C++17: `std::pair p(1, 2.5);`, a class template without its `<...>`
 
     Count  // must stay last
 };

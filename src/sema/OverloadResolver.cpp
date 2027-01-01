@@ -88,18 +88,69 @@ std::optional<std::uint32_t> OverloadResolver::conversion_operator(TypeRef recor
             if (fn.is_explicit && !allow_explicit) {
                 continue;
             }
+            const TypeRef result = value_type(fn.return_type);  // `operator T&()` gives a T too
             BExpr probe;
-            probe.type = fn.return_type;
+            probe.type = result;
             probe.node = BLoad{};
-            if (fn.return_type == target ||
-                (!types.is_record(fn.return_type) && ctx_.conversions.rank(probe, target) != ConversionRank::None)) {
-                if (!found || fn.return_type == target) {
+            if (result == target || (!types.is_record(result) && !types.is_record(target) &&
+                                     ctx_.conversions.rank(probe, target) != ConversionRank::None)) {
+                if (!found || result == target) {
                     found = id;
                 }
             }
         }
     }
+    for (const BaseInfo& base : info.bases) {
+        if (!found) {
+            found = conversion_operator(base.type, target, allow_explicit);  // inherited
+        }
+    }
     return found;
+}
+
+TypeRef OverloadResolver::value_type(TypeRef type) const {
+    return ctx_.types.is_reference(type) ? ctx_.types.info(type).target : type;
+}
+
+std::optional<std::uint32_t> OverloadResolver::reference_operator(TypeRef record, TypeRef param) const {
+    const TypeTable& types = ctx_.types;
+    if (!types.is_record(record) || types.is_rvalue_reference(param)) {
+        return std::nullopt;
+    }
+    const auto found = conversion_operator(record, types.info(param).target, false);
+    if (!found) {
+        return std::nullopt;
+    }
+    const TypeRef result = ctx_.functions[*found].return_type;
+    const bool refers = types.is_reference(result) && types.info(result).target == types.info(param).target &&
+                        (types.info(param).target_const || !types.info(result).target_const);
+    return refers ? found : std::nullopt;
+}
+
+bool OverloadResolver::closer(const BExpr& arg, TypeRef a, TypeRef b) const {
+    const TypeTable& types = ctx_.types;
+    if (types.is_reference(a) && types.is_reference(b) && types.info(a).target == types.info(b).target) {
+        if (types.is_rvalue_reference(a) != types.is_rvalue_reference(b)) {
+            return types.is_rvalue_reference(a) && (arg.braced != nullptr || arg.expiring || !arg.lvalue);
+        }
+        return !types.info(a).target_const && types.info(b).target_const;
+    }
+    if (arg.braced != nullptr) {
+        return false;
+    }
+    const TypeRef to_a = value_type(a);
+    const TypeRef to_b = value_type(b);
+    if (!types.is_record(arg.type) || types.is_record(to_a) || types.is_record(to_b)) {
+        return false;
+    }
+    const auto operation = conversion_operator(arg.type, to_a, false);
+    if (!operation || operation != conversion_operator(arg.type, to_b, false)) {
+        return false;
+    }
+    BExpr probe;
+    probe.type = value_type(ctx_.functions[*operation].return_type);
+    probe.node = BLoad{};
+    return ctx_.conversions.rank(probe, to_a) < ctx_.conversions.rank(probe, to_b);
 }
 
 bool OverloadResolver::converts_by_operator(TypeRef record, TypeRef target, bool allow_explicit) const {
@@ -137,6 +188,10 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
     const auto instances = ctx_.templates->constructor_candidates(types.info(record).decl, args, arg.range);
     return std::ranges::any_of(instances,
                                [&](const Callee& c) { return !ctx_.functions[c.id].is_explicit && converts(c.id); });
+}
+
+bool OverloadResolver::converts_to_record(const BExpr& arg, TypeRef record) const {
+    return converts_by_constructor(arg, record) || converts_by_operator(arg.type, record, false);
 }
 
 ConversionRank OverloadResolver::braced_rank(const ast::InitList& list, TypeRef param) const {
@@ -185,7 +240,7 @@ ConversionRank OverloadResolver::rank(const BExpr& arg, TypeRef param) const {
                 return same ? ConversionRank::Exact : ConversionRank::Conversion;
             }
             if (types.is_record(ref.target)) {
-                return converts_by_constructor(arg, ref.target) ? ConversionRank::UserDefined : ConversionRank::None;
+                return converts_to_record(arg, ref.target) ? ConversionRank::UserDefined : ConversionRank::None;
             }
             return rank(arg, ref.target);
         }
@@ -197,7 +252,8 @@ ConversionRank OverloadResolver::rank(const BExpr& arg, TypeRef param) const {
             return same ? ConversionRank::Exact : ConversionRank::Conversion;
         }
         if (!ref.target_const) {
-            return ConversionRank::None;  // a non-const reference needs a modifiable lvalue
+            // A non-const reference needs a modifiable lvalue, or an operator that gives one.
+            return reference_operator(arg.type, param) ? ConversionRank::UserDefined : ConversionRank::None;
         }
         if (types.is_record(ref.target)) {
             if (derived) {
@@ -206,7 +262,7 @@ ConversionRank OverloadResolver::rank(const BExpr& arg, TypeRef param) const {
             if (arg.type == ref.target) {
                 return ConversionRank::Promotion;  // a temporary of the same class (T&& would be exact)
             }
-            return converts_by_constructor(arg, ref.target) ? ConversionRank::UserDefined : ConversionRank::None;
+            return converts_to_record(arg, ref.target) ? ConversionRank::UserDefined : ConversionRank::None;
         }
         return rank(arg, ref.target);
     }
@@ -215,10 +271,11 @@ ConversionRank OverloadResolver::rank(const BExpr& arg, TypeRef param) const {
             return ConversionRank::Exact;
         }
         if (types.is_record(arg.type)) {
-            auto path = ctx_.hierarchy.find_base(types.info(arg.type).decl, types.info(param).decl);
-            return path && !path->ambiguous ? ConversionRank::Conversion : ConversionRank::None;
+            if (const auto path = ctx_.hierarchy.find_base(types.info(arg.type).decl, types.info(param).decl)) {
+                return path->ambiguous ? ConversionRank::None : ConversionRank::Conversion;
+            }
         }
-        return converts_by_constructor(arg, param) ? ConversionRank::UserDefined : ConversionRank::None;
+        return converts_to_record(arg, param) ? ConversionRank::UserDefined : ConversionRank::None;
     }
     if (types.is_array(arg.type) && arg.lvalue) {
         // Array-to-pointer decay is an exact match.
@@ -302,6 +359,7 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
     struct Viable {
         Callee callee;
         std::vector<ConversionRank> ranks;
+        std::vector<TypeRef> params;
     };
     std::vector<Viable> viable;
     for (const Callee& c : candidates) {
@@ -310,7 +368,7 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
         if (args.size() > params.size() || args.size() + optional < params.size()) {
             continue;
         }
-        Viable v{c, {}};
+        Viable v{c, {}, params};
         bool ok = true;
         for (std::size_t i = 0; i < args.size() && ok; ++i) {
             const ConversionRank r = rank(*args[i], params[i]);
@@ -331,10 +389,11 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
     auto better = [&](const Viable& a, const Viable& b) {
         bool strictly = false;
         for (std::size_t i = 0; i < a.ranks.size(); ++i) {
-            if (a.ranks[i] > b.ranks[i]) {
+            const bool tie = a.ranks[i] == b.ranks[i] && a.params[i] != b.params[i];
+            if (a.ranks[i] > b.ranks[i] || (tie && closer(*args[i], b.params[i], a.params[i]))) {
                 return false;
             }
-            strictly = strictly || a.ranks[i] < b.ranks[i];
+            strictly = strictly || a.ranks[i] < b.ranks[i] || (tie && closer(*args[i], a.params[i], b.params[i]));
         }
         // On equal conversions an ordinary function beats a template instance ([over.match.best]).
         return strictly || (!from_template(a.callee) && from_template(b.callee));

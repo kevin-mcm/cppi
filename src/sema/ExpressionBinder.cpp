@@ -220,8 +220,28 @@ BExprPtr ExpressionBinder::to_condition(BExprPtr expr) {
     return nullptr;
 }
 
+BExprPtr ExpressionBinder::convert_object(BExprPtr object, TypeRef to) {
+    const TypeTable& types = ctx_.types;
+    if (!object || object->type == to || !types.is_record(object->type) ||
+        (types.is_record(to) &&
+         (ctx_.hierarchy.find_base(types.info(object->type).decl, types.info(to).decl).has_value() ||
+          ctx_.overloads->converts_by_constructor(*object, to)))) {
+        return object;
+    }
+    const auto operation = ctx_.overloads->conversion_operator(object->type, to, false);
+    return operation ? call_conversion(std::move(object), *operation) : std::move(object);
+}
+
 BExprPtr ExpressionBinder::as_argument(BExprPtr arg, TypeRef param) {
     TypeTable& types = ctx_.types;
+    if (types.is_reference(param) ? types.is_record(types.info(param).target) ||
+                                        ctx_.overloads->reference_operator(arg->type, param).has_value()
+                                  : types.is_record(param)) {
+        arg = convert_object(std::move(arg), types.is_reference(param) ? types.info(param).target : param);
+        if (!arg) {
+            return nullptr;
+        }
+    }
     if (types.is_rvalue_reference(param)) {
         const TypeInfo ref = types.info(param);
         if (arg->lvalue && arg->type != ref.target && types.is_record(arg->type) && types.is_record(ref.target)) {
@@ -251,9 +271,13 @@ BExprPtr ExpressionBinder::as_argument(BExprPtr arg, TypeRef param) {
         if (arg->lvalue && types.is_record(arg->type) && !same) {
             arg = base_subobject(std::move(arg), types.info(ref.target).decl);
         }
-        if (arg->lvalue && arg->type == ref.target && (ref.target_const || !arg->is_const)) {
+        if (arg->lvalue && arg->type == ref.target && (ref.target_const || (!arg->is_const && !arg->expiring))) {
             const SourceRange range = arg->range;
             return make(types.pointer_to(ref.target, ref.target_const), false, range, BAddressOf{std::move(arg)});
+        }
+        if (!ref.target_const) {  // through a pointer to a function: nothing ranked the arguments
+            ctx_.report(DiagnosticFactory::reference_needs_lvalue(arg->range, types.name(param)));
+            return nullptr;
         }
         if (types.is_record(ref.target)) {
             // A temporary built by a converting constructor (or a record temporary).
@@ -875,6 +899,17 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
         auto object = bind(c.args.front());
         if (object && object->lvalue) {
             object->expiring = true;
+            object->range = range;
+        }
+        return object;
+    }
+    // std::forward<T>(x): x as it was given, an lvalue if T is a reference.
+    if (c.callee == "forward" && c.args.size() == 1 && c.template_args.size() == 1 &&
+        ((std_scope && qualified == nullptr) || (c.scope.empty() && ctx_.symbols.lookup("forward") == nullptr))) {
+        const auto given = ctx_.type_resolver->resolve(c.template_args.front());
+        auto object = given && !given->is_auto ? bind(c.args.front()) : nullptr;
+        if (object && object->lvalue) {
+            object->expiring = !types.is_reference(given->type) || types.is_rvalue_reference(given->type);
             object->range = range;
         }
         return object;
@@ -1622,8 +1657,19 @@ BExprPtr ExpressionBinder::unary(const ast::UnaryExpr& u, SourceRange range) {
         if (has_operator(name, *operand, nullptr)) {
             return call_operator(name, std::move(operand), nullptr, range);
         }
-        report_invalid_operands(unary_text(u.op), *operand, nullptr, range);
-        return nullptr;
+        // A class that converts: `!ready`, `-number`.
+        const bool condition =
+            u.op == ast::UnaryOp::Not && ctx_.overloads->converts_by_operator(operand->type, TypeTable::kBool, true);
+        if (!condition) {
+            operand = u.op == ast::UnaryOp::Deref ? std::move(operand) : to_number(std::move(operand));
+            if (!operand) {
+                return nullptr;
+            }
+            if (types.is_record(operand->type)) {
+                report_invalid_operands(unary_text(u.op), *operand, nullptr, range);
+                return nullptr;
+            }
+        }
     }
     operand = to_rvalue(std::move(operand));
     if (u.op == ast::UnaryOp::Deref) {

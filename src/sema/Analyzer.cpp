@@ -23,6 +23,20 @@
 
 namespace cppi::sema {
 
+namespace {
+
+/// `symbol` came with the standard `since` and, if it is a namespace, so did all that is in it.
+void date(Symbol& symbol, std::optional<Standard> since) {
+    symbol.since = since;
+    if (symbol.kind == SymbolKind::Namespace) {
+        for (const auto& entry : symbol.scope->symbols()) {
+            date(*symbol.scope->find(entry.first), since);
+        }
+    }
+}
+
+}  // namespace
+
 AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::TranslationUnit* prelude) const {
     AnalysisResult result;
     AnalysisContext ctx(host_, options_, result.diagnostics);
@@ -69,7 +83,7 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::Tr
         if (Scope* std_scope = ctx.symbols.find_namespace({"std"})) {
             for (const std::string& name : library::names()) {
                 if (Symbol* symbol = std_scope->find(name)) {
-                    symbol->since = library::standard_of(name);
+                    date(*symbol, library::standard_of(name));
                 }
             }
         }

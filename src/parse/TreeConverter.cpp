@@ -544,7 +544,7 @@ std::optional<std::vector<ast::TemplateParam>> TreeConverter::convert_template_p
             out.push_back(ast::TemplateParam{std::string(text(name)), range_of(name), std::move(desc), std::nullopt});
             continue;
         }
-        if (kind_of(p) == "parameter_declaration") {
+        if (kind_of(p) == "parameter_declaration" || kind_of(p) == "optional_parameter_declaration") {
             // `Number T`: a type constrained by a concept (C++20). Non-type
             // parameters look the same; analysis tells them apart.
             const TSNode type = field(p, "type");
@@ -556,7 +556,14 @@ std::optional<std::vector<ast::TemplateParam>> TreeConverter::convert_template_p
             if (!spec) {
                 return std::nullopt;
             }
-            out.push_back(ast::TemplateParam{std::string(text(name)), range_of(name), std::nullopt, std::move(spec)});
+            std::optional<ast::TypeDesc> fallback;
+            if (const TSNode value = field(p, "default_value"); !ts_node_is_null(value)) {  // `int N = 3`
+                fallback.emplace();
+                fallback->spec.range = range_of(value);
+                fallback->value = std::make_shared<ast::Expr>(convert_expr(value));
+            }
+            out.push_back(
+                ast::TemplateParam{std::string(text(name)), range_of(name), std::move(fallback), std::move(spec)});
             continue;
         }
         if (kind_of(p) != "type_parameter_declaration") {
@@ -799,6 +806,10 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_node(TSNode type) const
         }
         spec.name = std::string(text(name));
         return spec;
+    }
+    if (kind == "dependent_type") {  // `typename T::value_type`
+        const auto named = first_named_child(type);
+        return named ? convert_type_node(*named) : std::nullopt;
     }
     if (kind == "template_type") {
         const TSNode name = field(type, "name");
@@ -1305,13 +1316,34 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
     if (kind_of(current) == "operator_cast") {
         // `operator bool() const`: the name is the target type, which is also the result.
         auto target = convert_type_node(field(current, "type"));
-        const TSNode inner = field(current, "declarator");
-        if (!target || ts_node_is_null(inner) || kind_of(inner) != "abstract_function_declarator") {
+        if (!target) {
             return std::nullopt;
         }
+        target->is_const = has_child_kind(current, "type_qualifier");
         fn.return_type = std::move(*target);
         fn.is_conversion = true;
         fn.declarator.name = "operator " + fn.return_type.name;
+        TSNode inner = field(current, "declarator");
+        while (!ts_node_is_null(inner) && kind_of(inner) != "abstract_function_declarator") {
+            ast::DeclaratorPart part;  // `operator T&()`, `operator T*()`
+            part.range = range_of(inner);
+            if (kind_of(inner) == "abstract_pointer_declarator") {
+                part.kind = ast::DeclaratorKind::Pointer;
+                fn.declarator.name += '*';
+                inner = field(inner, "declarator");
+            } else if (kind_of(inner) == "abstract_reference_declarator" && !has_child_kind(inner, "&&")) {
+                part.kind = ast::DeclaratorKind::Reference;
+                fn.declarator.name += '&';
+                const auto referenced = first_named_child(inner);
+                inner = referenced ? *referenced : TSNode{};
+            } else {
+                return std::nullopt;
+            }
+            fn.declarator.parts.push_back(std::move(part));
+        }
+        if (ts_node_is_null(inner)) {
+            return std::nullopt;
+        }
         fn.declarator.range = range_of(current);
         current = inner;  // parameters and qualifiers live here
     }
@@ -1581,6 +1613,15 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             record.fields.push_back(std::move(f));
             continue;
         }
+        if (kind == "alias_declaration" || kind == "type_definition") {
+            auto stmt = kind == "alias_declaration" ? convert_alias(member) : convert_typedef(member);
+            auto* alias = stmt ? std::get_if<ast::AliasDecl>(&stmt->node) : nullptr;
+            if (alias == nullptr) {
+                return std::nullopt;
+            }
+            record.aliases.push_back(ast::MemberAlias{std::move(*alias), access, range_of(member)});
+            continue;
+        }
         if (kind == "template_declaration") {
             auto t = convert_method_template(member);
             if (!t) {
@@ -1728,6 +1769,29 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
             value += str->value;
         }
         return {range, ast::StringLiteral{std::move(value)}};
+    }
+    if (kind == "user_defined_literal") {
+        // `100ms` calls `operator""ms(100)`.
+        const auto parts = named_children(node);
+        if (parts.size() != 2) {
+            return unsupported_expr(node);
+        }
+        ast::CallExpr call;
+        call.callee = "operator\"\"" + std::string(text(parts[1]));
+        call.callee_range = range;
+        call.args.push_back(convert_expr(parts[0]));
+        if (auto* number = std::get_if<ast::IntLiteral>(&call.args.front().node)) {
+            number->is_unsigned = true;  // `operator""ms(unsigned long long)`
+            number->is_long = true;
+        } else if (const auto* string = std::get_if<ast::StringLiteral>(&call.args.front().node)) {
+            ast::IntLiteral size;  // `operator""s(const char*, std::size_t)`
+            size.value = static_cast<std::int64_t>(string->value.size());
+            size.text = std::to_string(size.value);
+            size.is_unsigned = true;
+            size.is_long = true;
+            call.args.push_back(ast::Expr{range, std::move(size)});
+        }
+        return {range, std::move(call)};
     }
     if (kind == "nullptr" || (kind == "null" && text(node) == "nullptr")) {
         return {range, ast::NullptrLiteral{}};

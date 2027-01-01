@@ -148,6 +148,8 @@ constexpr MessageEntry kFeatures[] = {
     {"variadic-macros", "las macros con cualquier número de argumentos (...)"},
     {"va-opt", "__VA_OPT__ en una macro"},
     {"elifdef", "#elifdef y #elifndef"},
+    {"user-defined-literals", "los literales definidos por el programa"},
+    {"class-template-deduction", "las plantillas de clase sin su <...>"},
 };
 
 constexpr MessageEntry kUi[] = {
