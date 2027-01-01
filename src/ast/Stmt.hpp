@@ -15,6 +15,7 @@
 
 #include <cppi/SourceRange.hpp>
 
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -83,8 +84,9 @@ struct MemberInit {
 struct FunctionDecl {
     /// Declared return type (`auto` when deduced or trailing).
     TypeSpec return_type;
-    Declarator declarator;           ///< name and return-type modifiers
-    std::vector<std::string> scope;  ///< `Point::move` defined outside its class
+    Declarator declarator;                  ///< name and return-type modifiers
+    std::vector<std::string> scope;         ///< `Point::move` defined outside its class
+    std::shared_ptr<TypeSpec> scope_class;  ///< `Box<T>::get`: see TypeSpec::scope_class
     /// Parameters, in order.
     std::vector<Param> params;
     std::vector<MemberInit> inits;  ///< constructors only
@@ -180,14 +182,15 @@ struct AliasDecl {
     TypeDesc type;
 };
 
-/// A type named inside a class: `using value_type = T;`.
-struct MemberAlias {
-    /// The name and its type.
-    AliasDecl alias;
+/// A type declared inside a class: `using value_type = T;`, `struct Node { ... };`,
+/// `enum Color { ... };` or a class template.
+struct MemberType {
+    /// An AliasDecl, a RecordDef, an EnumDef or a TemplateDecl.
+    StmtPtr declaration;
     /// Member access.
     Access access = Access::Public;
-    /// The whole declaration.
-    SourceRange range;
+    /// How many declarations of data members (RecordDef::fields) are written before it.
+    std::size_t fields_before = 0;
 };
 
 /// A `struct` or `class` definition (or forward declaration).
@@ -197,10 +200,12 @@ struct RecordDef {
     std::string name;
     /// Where the name is written.
     SourceRange name_range;
+    /// `struct List::Node { ... };`, declared in its class and defined outside -> {"List"}.
+    std::vector<std::string> scope;
     /// Base classes, in order.
     std::vector<BaseSpec> bases;
-    /// Types named inside the class, in declaration order.
-    std::vector<MemberAlias> aliases;
+    /// Types declared inside the class, in declaration order.
+    std::vector<MemberType> types;
     /// Data members, in declaration order.
     std::vector<FieldDecl> fields;
     /// Member functions, constructors and destructor.
@@ -224,7 +229,7 @@ struct Enumerator {
 
 /// An `enum` or `enum class` definition.
 struct EnumDef {
-    /// Enum name.
+    /// Enum name; empty for `enum { ... };`.
     std::string name;
     /// Where the name is written.
     SourceRange name_range;

@@ -45,6 +45,8 @@ public:
     /// Runs a constructor (or aggregate/default initialization) with `args`.
     bool construct(BExprPtr target, TypeRef type, std::vector<BExprPtr> args, SourceRange range,
                    std::vector<BStmt>& out);
+    /// The default initializer of the data member `field` of `object` (`int hp = 100;`).
+    bool initialize_default(BExprPtr slot, const BExpr& object, const FieldInfo& field, std::vector<BStmt>& out);
     /// No initializer at all. `complete`: `target` is a complete object (it
     /// gets its headers and its virtual bases), not a base subobject.
     bool default_initialize(BExprPtr target, TypeRef type, bool fresh_local, SourceRange range, std::vector<BStmt>& out,

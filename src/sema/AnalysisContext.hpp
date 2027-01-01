@@ -168,6 +168,8 @@ public:
     ConstexprInterpreter interpreter;
     /// The function whose body is being bound; null outside functions.
     FunctionContext* fn = nullptr;
+    /// The script, whatever is being bound: what runs before it uses cells of its frame.
+    FunctionContext* script = nullptr;
     std::set<std::uint32_t> called;  ///< user functions some call targets (undefined ones are errors)
     int nesting = 0;                 ///< constructs being bound inside one another (see Nesting)
     int library_depth = 0;           ///< > 0 while binding the standard library prelude

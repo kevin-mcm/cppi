@@ -46,9 +46,19 @@ public:
 
     /// Declares or defines a function (or adds an overload).
     void bind_function(const ast::FunctionDecl& decl, SourceRange range);
-    /// `out` receives the initialization of static data members (null when a
-    /// class template is instantiated: static data members are not allowed there).
-    void bind_record(const ast::RecordDef& def, SourceRange range, std::vector<BStmt>* out = nullptr);
+    /// Functions of a class that are still to be bound, with the declaration that has their body
+    /// (null for the ones that the compiler writes).
+    using Bodies = std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>>;
+    /// The class that a type being bound is a member of.
+    struct Membership {
+        /// The class.
+        std::uint32_t record = 0;
+        /// Receives the bodies of the type, which see the whole class: they are bound when it is complete.
+        Bodies* bodies = nullptr;
+    };
+    /// `out` receives the initialization of static data members (null when a class template is
+    /// instantiated: they get their values before the script starts).
+    void bind_record(const ast::RecordDef& def, std::vector<BStmt>* out = nullptr, const Membership* member = nullptr);
     /// `enum` / `enum class`: declares the type and its enumerators.
     void bind_enum(const ast::EnumDef& def, SourceRange range);
     /// `typedef` / `using` alias.
@@ -141,9 +151,17 @@ public:
     /// functions written in the class unbound and appends them here: a class
     /// template instance defines each one on first use ([temp.inst]), so a
     /// member some type does not support is an error only if it is used.
-    std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>>*
-        deferred_bodies =  // NOLINT(cppcoreguidelines-non-private-member-variables-in-classes)
+    Bodies* deferred_bodies =  // NOLINT(cppcoreguidelines-non-private-member-variables-in-classes)
         nullptr;
+
+    /// The function of class `record` that `decl`, written outside it, defines (its body is still to be
+    /// bound); nullopt after reporting that there is none, or that it is defined already.
+    std::optional<std::uint32_t> find_declared(std::uint32_t record, const ast::FunctionDecl& decl);
+    /// `Engine::~Engine() = default;`, for the member function `id`. True if that is a copy or a move,
+    /// which are not bound like the others.
+    bool define_default(std::uint32_t id);
+    /// `template <class T> int Counter<T>::count = 0;`, for the instance `record`.
+    void define_template_static(std::uint32_t record, const ast::TypeSpec& spec, const ast::VarDeclarator& var);
 
 private:
     /// A resolved function signature.
@@ -155,8 +173,14 @@ private:
     };
     /// Resolves the return and parameter types of `decl`. Constructors and
     /// destructors have no return type (`constructor_like`).
+    /// @param decl             The declaration.
+    /// @param constructor_like It has no return type.
+    /// @param deduced_return   Its body decides the return type.
+    /// @param outside_of       The class of a function defined outside it: its names are visible after
+    ///                         the function's own name ([basic.scope.class]).
     [[nodiscard]] std::optional<Signature> resolve_signature(const ast::FunctionDecl& decl, bool constructor_like,
-                                                             bool deduced_return = false);
+                                                             bool deduced_return = false,
+                                                             std::optional<std::uint32_t> outside_of = std::nullopt);
     /// True if both parameter lists have the same types (overloads vs.
     /// redeclarations).
     [[nodiscard]] bool same_params(const std::vector<ParamInfo>& a, const std::vector<ParamInfo>& b) const;
@@ -186,17 +210,39 @@ private:
     /// Declares a static data member inside its class.
     bool declare_static_member(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
                                std::vector<BStmt>* out);
-    /// `static const long num = Num;` in an instance of a class template (only constants are supported).
-    bool declare_template_constant(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
-                                   const std::string& display);
+    /// `static int count;` in an instance of a class template.
+    bool declare_template_static(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var);
+    /// Binds what gives their values to the static data members of instances of class templates.
+    /// An instance can be made in the middle of any function, so that runs before the script:
+    /// `bind` adds it to the vector it receives, and returns false after an error.
+    template <class F>
+    bool before_script(F bind);
+    /// Declares a static data member without an initializer in its class: its definition gives the value.
+    Symbol* reserve_static_member(std::uint32_t record, const ast::FieldDecl& field, const ast::VarDeclarator& var,
+                                  std::vector<BStmt>& out);
     /// `int Counter::count = 0;`: defines a static data member outside its class.
     bool define_static_member(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
                               std::vector<BStmt>*& out);
-    /// Binds as if inside the class: its static members are visible and its private parts accessible.
-    template <class F>
-    auto in_class_scope(std::uint32_t record, F body);
+    /// Gives its value to the static data member `member` with its definition outside the class.
+    bool initialize_static_member(Symbol& member, const ast::TypeSpec& spec, const ast::VarDeclarator& var,
+                                  std::vector<BStmt>& out);
 
     // Records
+    /// The class that `def` declares or defines in the current scope; nullopt after reporting why not.
+    std::optional<std::uint32_t> declare_record(const ast::RecordDef& def, const Membership* member);
+    /// Finds the base classes of `record`.
+    void bind_bases(std::uint32_t record, const ast::RecordDef& def);
+    /// Binds the data members and the types of `record`, in the order they are written.
+    void bind_fields(std::uint32_t record, const ast::RecordDef& def, std::vector<BStmt>* out, Bodies& bodies);
+    /// Binds a type declared inside `record`.
+    void bind_member_type(std::uint32_t record, const ast::MemberType& type, std::vector<BStmt>* out, Bodies& bodies);
+    /// Declares the member functions of `record`; the ones to define are added to `bodies`.
+    void declare_methods(std::uint32_t record, const ast::RecordDef& def, Bodies& bodies);
+    /// Finds the virtual functions of `record`: declared so, or because they override one of a base.
+    void find_virtual_functions(std::uint32_t record);
+    /// A defaulted `operator<=>` also declares a defaulted `operator==` if the class has none
+    /// ([class.compare.default]).
+    void declare_default_equality(std::uint32_t record, SourceRange range, Bodies& bodies);
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
     /// Declares the destructor that a class without one needs, because of what it holds or of its bases.
@@ -259,8 +305,8 @@ private:
     std::vector<BStmt> global_cleanup_;
     /// See member_pointer(): by function.
     std::map<std::uint32_t, TypeRef> member_pointers_;
-    /// What gives their values to the static constants of class template instances.
-    std::vector<BStmt> template_constants_;
+    /// See before_script().
+    std::vector<BStmt> before_script_;
     /// Static data members, by symbol.
     std::map<const Symbol*, StaticMember> statics_;
     /// The player's `main`, if declared.

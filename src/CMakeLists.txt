@@ -31,6 +31,7 @@ target_sources(
           parse/ConditionEvaluator.cpp
           parse/EscapeDecoder.cpp
           parse/FeatureScanner.cpp
+          parse/GrammarGaps.cpp
           parse/IntegerLiteralParser.cpp
           parse/MacroExpander.cpp
           parse/NodeFeatureMap.cpp

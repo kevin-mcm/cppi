@@ -33,10 +33,9 @@ public:
     /// @param ctx The shared analysis state.
     explicit TemplateEngine(AnalysisContext& ctx) noexcept : ctx_(ctx) {}
 
-    /// Registers `template <...> ...` (a function or class template).
-    bool declare(const ast::TemplateDecl& decl, SourceRange range);
-    /// The definition outside the class of a member function template.
-    bool define_member(const ast::TemplateDecl& decl, const ast::FunctionDecl& fn, SourceRange range);
+    /// Registers `template <...> ...` (a function or class template); `member_of`: inside this class.
+    bool declare(const ast::TemplateDecl& decl, SourceRange range,
+                 std::optional<std::uint32_t> member_of = std::nullopt);
     /// The call operator of the generic lambda class `record`.
     void declare_generic_lambda(std::uint32_t record, const ast::FunctionDecl& decl, std::size_t autos,
                                 std::vector<Scope*> home, bool is_const, bool deduce_return);
@@ -113,11 +112,21 @@ public:
 private:
     /// What the body of a template's instance needs to be bound on first use.
     struct PendingBody {
-        std::uint32_t template_id = 0;  ///< the template (for a member of a class template, the class)
-        std::vector<TypeRef> args;      ///< its arguments
-        std::optional<TypeRef> type;    ///< the class instance, for its members
-        std::string library_entry;      ///< its name in notes, if it is the library's ("std::sort<P>")
+        std::uint32_t template_id = 0;        ///< the template (for a member of a class template, the class)
+        std::vector<TypeRef> args;            ///< its arguments
+        std::optional<TypeRef> type;          ///< the class instance, for its members
+        std::string library_entry;            ///< its name in notes, if it is the library's ("std::sort<P>")
+        std::vector<std::string> names = {};  ///< its names for the parameters, if it was defined outside the class
     };
+    /// `template <class T> T Box<T>::get() { ... }`, `template <class T> int Box<T>::count = 0;`: the
+    /// definition of a member of the class template `owner` names.
+    bool define_outside(const ast::TemplateDecl& decl, const ast::TypeSpec& owner, const std::string& member,
+                        SourceRange range);
+    /// Gives the instance `type` of class template `id` a member defined outside the template.
+    void define_in_instance(std::uint32_t id, const std::vector<TypeRef>& args, TypeRef type,
+                            const ast::TemplateDecl& decl);
+    /// The definition outside the class of a member function template.
+    bool define_member(const ast::TemplateDecl& decl, const ast::FunctionDecl& fn, SourceRange range);
     /// Leaves the body of `function` for its first use.
     void defer_body(std::uint32_t function, const ast::FunctionDecl* decl, PendingBody pending);
     /// display() for a new instance of `t`, or nullopt after giving up (E0243) if one
@@ -189,9 +198,11 @@ private:
     bool unify(const TemplateInfo& t, const ast::TypeSpec& spec, TypeRef actual, Bindings& bindings) const;
     /// "name<int, double>", for messages.
     [[nodiscard]] std::string display(const TemplateInfo& t, const std::vector<TypeRef>& args) const;
-    /// Runs `body` with only the template's home scopes and its parameters visible.
+    /// Runs `body` with only the template's home scopes and its parameters visible, under
+    /// other `names` if it has them.
     template <typename Body>
-    auto in_template_scope(const TemplateInfo& t, const std::vector<TypeRef>& args, Body body);
+    auto in_template_scope(const TemplateInfo& t, const std::vector<TypeRef>& args, Body body,
+                           const std::vector<std::string>& names = {});
 
     /// The shared analysis state.
     AnalysisContext& ctx_;

@@ -93,6 +93,10 @@ private:
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl, bool is_field = false) const;
     /// A type node alone: a name, a template-id, a qualified name, `auto`...
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_node(TSNode type) const;
+    /// Reads what comes before the last name of `farm::Barn<int>::size`, and returns that name.
+    /// See TypeSpec::scope and TypeSpec::scope_class.
+    [[nodiscard]] std::optional<TSNode> convert_scope(TSNode node, std::vector<std::string>& scope,
+                                                      std::shared_ptr<ast::TypeSpec>& scope_class) const;
     /// Fills `out` from a declarator: name, pointers, references, array bounds.
     /// Returns false if the declarator is unsupported.
     [[nodiscard]] bool convert_declarator(TSNode node, ast::Declarator& out) const;
@@ -108,6 +112,8 @@ private:
     [[nodiscard]] std::optional<std::vector<ast::TypeDesc>> convert_template_args(TSNode list) const;
     /// A `struct` or `class` specifier, with its members.
     [[nodiscard]] std::optional<ast::RecordDef> convert_record(TSNode node) const;
+    /// Adds a type declared inside a class to `record`; false if it is unsupported.
+    [[nodiscard]] bool convert_member_type(TSNode node, ast::Access access, ast::RecordDef& record) const;
     /// An `enum` or `enum class` specifier.
     [[nodiscard]] std::optional<ast::EnumDef> convert_enum(TSNode node) const;
     /// True if the declarator declares a function.

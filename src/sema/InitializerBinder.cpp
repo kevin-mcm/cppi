@@ -7,6 +7,7 @@
 #include "sema/InitializerBinder.hpp"
 
 #include "sema/ExpressionBinder.hpp"
+#include "sema/InsideClass.hpp"
 #include "sema/LvalueCloner.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
@@ -502,7 +503,7 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
                     ok = initialize_element(std::move(slot), field.type, item, out);
                 }
             } else if (field.default_init != nullptr) {
-                ok = initialize(std::move(slot), field.type, *field.default_init, false, out);
+                ok = initialize_default(std::move(slot), *target, field, out);
             } else if (types.is_record(field.type)) {
                 ok = default_initialize(std::move(slot), field.type, false, range, out);
             }
@@ -613,8 +614,7 @@ bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BEx
         return false;
     }
     const FunctionInfo& fn = ctx_.functions[chosen->id];
-    if (!ctx_.expressions->members().accessible(fn.access, record,
-                                                ctx_.fn != nullptr ? ctx_.fn->record : std::nullopt)) {
+    if (!ctx_.expressions->may_use(fn.access, record)) {
         ctx_.report(DiagnosticFactory::inaccessible_member(
             range, info.name, info.name, fn.access == ast::Access::Private ? "private" : "protected"));
         return false;
@@ -734,7 +734,7 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
     for (const FieldInfo& field : fields) {
         auto slot = field_of(*target, field);
         if (field.default_init != nullptr) {
-            if (!initialize(std::move(slot), field.type, *field.default_init, false, out)) {
+            if (!initialize_default(std::move(slot), *target, field, out)) {
                 return false;
             }
         } else if (types.is_record(field.type) || types.is_array(field.type)) {
@@ -744,6 +744,12 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
         }
     }
     return true;
+}
+
+bool InitializerBinder::initialize_default(BExprPtr slot, const BExpr& object, const FieldInfo& field,
+                                           std::vector<BStmt>& out) {
+    const DefaultMemberInit inside(ctx_, ctx_.types.info(object.type).decl, field, object);
+    return initialize(std::move(slot), field.type, *field.default_init, false, out);
 }
 
 bool InitializerBinder::bind_reference(BExprPtr slot, TypeRef reference_type, const ast::Expr& init,
@@ -865,16 +871,22 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
             unused.push_back(&init);
         }
     }
-    auto take = [&](const std::string& name) -> const ast::MemberInit* {
-        const std::string short_name = name.substr(0, name.find('<'));  // class template instances
-        for (auto it = unused.begin(); it != unused.end(); ++it) {
-            if ((*it)->name == name || (*it)->name == short_name) {
-                const ast::MemberInit* found = *it;
-                unused.erase(it);
-                return found;
-            }
+    auto take = [&](const auto& names) -> const ast::MemberInit* {
+        const auto it = std::ranges::find_if(unused, names);
+        if (it == unused.end()) {
+            return nullptr;
         }
-        return nullptr;
+        const ast::MemberInit* found = *it;
+        unused.erase(it);
+        return found;
+    };
+    // A class is named as in its definition, or by another name that stands for it (`typedef Base<int> Super;`).
+    const auto names_class = [&](const ast::MemberInit* init, std::uint32_t named) {
+        if (init->name == types.record_at(named).own_name) {
+            return true;
+        }
+        const Symbol* const symbol = ctx_.symbols.lookup(init->name);
+        return symbol != nullptr && symbol->kind == SymbolKind::Type && symbol->type == types.record_type(named);
     };
     auto bind_args = [&](const ast::MemberInit& init) -> std::optional<std::vector<BExprPtr>> {
         std::vector<BExprPtr> args;
@@ -890,10 +902,8 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
 
     const RecordInfo info = types.record_at(record);  // copy: binding may add types
     // `A() : A(0) {}` delegates the whole construction to another constructor.
-    const std::string short_name = info.name.substr(0, info.name.find('<'));
-    const auto delegation = std::find_if(unused.begin(), unused.end(), [&](const ast::MemberInit* init) {
-        return init->name == info.name || init->name == short_name;
-    });
+    const auto delegation =
+        std::ranges::find_if(unused, [&](const ast::MemberInit* init) { return names_class(init, record); });
     if (delegation != unused.end()) {
         const ast::MemberInit& init = **delegation;
         if (!ctx_.features.allow(Feature::DelegatingConstructors, init.range)) {
@@ -912,7 +922,7 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
     }
     bool ok = true;
     for (const BaseInfo& base : info.bases) {
-        const ast::MemberInit* init = take(types.record_at(base.record).name);
+        const ast::MemberInit* init = take([&](const ast::MemberInit* i) { return names_class(i, base.record); });
         auto slot = base_of(*self, base);
         if (base.is_virtual) {
             continue;  // constructed with the complete object
@@ -942,7 +952,7 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
         out.push_back(stmt(range, BInitHeaders{LvalueCloner::clone(*self), record, true}));
     }
     for (const FieldInfo& field : info.fields) {
-        const ast::MemberInit* init = take(field.name);
+        const ast::MemberInit* init = take([&](const ast::MemberInit* i) { return i->name == field.name; });
         auto slot = field_of(*self, field);
         if (init != nullptr) {
             auto args = bind_args(*init);
@@ -962,7 +972,7 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
                 ok = false;
             }
         } else if (field.default_init != nullptr) {
-            ok = initialize(std::move(slot), field.type, *field.default_init, false, out) && ok;
+            ok = initialize_default(std::move(slot), *self, field, out) && ok;
         } else if (types.is_record(field.type) || types.is_array(field.type)) {
             ok = default_initialize(std::move(slot), field.type, false, range, out) && ok;
         }

@@ -72,6 +72,7 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
 
     FunctionContext script_ctx;
     ctx.fn = &script_ctx;
+    ctx.script = &script_ctx;
     declarations.register_host();
 
     BBlock body;

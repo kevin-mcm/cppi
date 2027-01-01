@@ -118,6 +118,9 @@ constexpr std::string_view kSource = R"cpp(
 
     template <class A, class B>
     struct pair {
+        typedef A first_type;
+        typedef B second_type;
+
         A first;
         B second;
         pair() : first(), second() {}
@@ -417,6 +420,11 @@ constexpr std::string_view kSource = R"cpp(
 
     class string {
     public:
+        typedef char value_type;
+        typedef char* iterator;
+        typedef const char* const_iterator;
+        typedef int size_type;
+
         string() : data_(0), size_(0), capacity_(0) { reserve(1); }
         string(const char* text) : data_(0), size_(0), capacity_(0) {
             reserve(1);
@@ -678,6 +686,11 @@ constexpr std::string_view kSource = R"cpp(
     template <class T>
     class initializer_list {
     public:
+        typedef T value_type;
+        typedef const T* iterator;
+        typedef const T* const_iterator;
+        typedef int size_type;
+
         initializer_list() : __first(0), __size(0) {}
         int size() const { return __size; }
         const T* begin() const { return __first; }
@@ -692,6 +705,11 @@ constexpr std::string_view kSource = R"cpp(
     template <class T>
     class vector {
     public:
+        typedef T value_type;
+        typedef T* iterator;
+        typedef const T* const_iterator;
+        typedef int size_type;
+
         // The storage holds capacity_ slots; only the first size_ are
         // constructed (__cppi_construct), and each is destroyed when removed
         // (__cppi_destroy), as in a real std::vector.
@@ -948,6 +966,11 @@ constexpr std::string_view kSource = R"cpp(
     // (brace elision), copied by value, indexed with E0503 out of range.
     template <class T, int N>
     struct array {
+        typedef T value_type;
+        typedef T* iterator;
+        typedef const T* const_iterator;
+        typedef int size_type;
+
         T __elems[N];
 
         int size() const { return N; }
@@ -1478,6 +1501,13 @@ constexpr std::string_view kSource = R"cpp(
     template <class K, class V>
     class map {
     public:
+        typedef K key_type;
+        typedef V mapped_type;
+        typedef pair<K, V> value_type;
+        typedef pair<K, V>* iterator;
+        typedef const pair<K, V>* const_iterator;
+        typedef int size_type;
+
         map() {}
         // A key that appears twice keeps its first value, as in std::map.
         map(initializer_list<pair<K, V>> list) {

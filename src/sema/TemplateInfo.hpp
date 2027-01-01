@@ -47,6 +47,9 @@ struct TemplateInfo {
     std::map<std::vector<TypeRef>, bool> satisfied;                         ///< concepts: results so far
     std::vector<std::pair<std::size_t, const ast::TypeSpec*>> constrained;  ///< `Number T`: (param, concept)
     std::vector<const ast::Expr*> requirements;                             ///< requires-clauses
+    /// Class templates: their members defined outside (`template <class T> T Box<T>::get() { ... }`).
+    std::vector<const ast::TemplateDecl*> outside;
+    std::optional<std::uint32_t> member_of;                   ///< a class template declared in a class: the class
     bool library = false;                                     ///< declared by the standard library prelude
     std::vector<Scope*> home;                                 ///< scopes visible where it was declared
     std::map<std::vector<TypeRef>, std::uint32_t> functions;  ///< instance args -> function id

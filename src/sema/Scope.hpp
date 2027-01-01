@@ -22,7 +22,7 @@ namespace cppi::sema {
 class Scope {
 public:
     /// What introduces the scope.
-    enum class Kind : std::uint8_t { Global, Namespace, Function, Block };
+    enum class Kind : std::uint8_t { Global, Namespace, Class, Function, Block };
 
     /// @param kind The kind of scope.
     /// @param end  Where it ends in the source.

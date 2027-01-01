@@ -17,12 +17,16 @@
 
 #include <cstdint>
 #include <map>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
 namespace cppi::sema {
+
+/// Forward declaration (see Scope.hpp).
+class Scope;
 
 /// A data member of a record.
 struct FieldInfo {
@@ -38,6 +42,8 @@ struct FieldInfo {
     /// Member access.
     ast::Access access = ast::Access::Public;
     const ast::VarDeclarator* default_init = nullptr;  ///< `int hp = 100;` (C++11)
+    /// The scopes that `default_init` sees: those of where the class is written, and its own.
+    std::shared_ptr<const std::vector<Scope*>> default_home;
     /// Where it is declared.
     SourceRange range;
     bool deref = false;  ///< a lambda's by-reference capture: the cell points to the variable
@@ -69,18 +75,19 @@ struct VirtualSlot {
     bool is_pure = false;
 };
 
-/// Forward declaration (see Scope.hpp).
-class Scope;
-
 /// Everything known about a struct or class: members, bases, layout and
 /// virtual tables.
 struct RecordInfo {
-    /// Class name.
+    /// Class name: "Point", "Box<int>", "List::Node".
     std::string name;
+    /// The name its definition gives it, which its constructors have too: "Box", "Node".
+    std::string own_name;
     Scope* home = nullptr;     ///< the namespace it was declared in (argument-dependent lookup)
-    Scope* statics = nullptr;  ///< static data members and static member functions
-    /// The class of the member function that a lambda or a local class is written in, whose private
-    /// members it can use ([class.local], [class.access.nest]).
+    Scope* statics = nullptr;  ///< static data members, static member functions and types
+    /// The class that this one is a member of (`struct List { struct Node { ... }; };`).
+    std::optional<std::uint32_t> outer;
+    /// The class whose private members this one can use too: `outer`, or the one of the member
+    /// function that a lambda or a local class is written in ([class.local], [class.access.nest]).
     std::optional<std::uint32_t> enclosing;
     /// Declared with `class` (private by default).
     bool is_class = false;

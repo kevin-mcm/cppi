@@ -11,6 +11,7 @@
 #include "support/DiagnosticFactory.hpp"
 #include "support/NameSuggester.hpp"
 
+#include <span>
 #include <string_view>
 
 namespace cppi::sema {
@@ -73,6 +74,67 @@ std::optional<TypeRef> TypeResolver::builtin(const std::string& name) const {
     return std::nullopt;
 }
 
+Symbol* TypeResolver::find(const std::vector<std::string>& scope, const ast::TypeSpec* scope_class,
+                           std::string_view name, SourceRange range) {
+    Symbol* found = nullptr;
+    if (scope_class == nullptr) {
+        found = scope.empty() ? ctx_.symbols.lookup(name) : ctx_.symbols.lookup_qualified(scope, name);
+    } else {
+        const auto type = resolve_spec(*scope_class);
+        if (!type) {
+            return &(poisoned_ = Symbol{});
+        }
+        Scope* const names = ctx_.types.is_record(type->type) ? ctx_.types.record(type->type).statics : nullptr;
+        if (names != nullptr) {
+            found = ctx_.symbols.lookup_inside(*names, std::span(scope).subspan(1), name);
+        }
+    }
+    // `Road::length`: the class decides who may use its names (each static function has its own
+    // access). Without the class, only the code of another class can see what is private in its base.
+    const bool checked = ctx_.library_depth == 0 && (!scope.empty() || (ctx_.fn != nullptr && ctx_.fn->record));
+    if (checked && found != nullptr && found->member_of && found->kind != SymbolKind::Functions &&
+        !ctx_.expressions->may_use(static_cast<ast::Access>(found->member_access), *found->member_of)) {
+        ctx_.report(DiagnosticFactory::inaccessible_member(
+            range, std::string(name), ctx_.types.record_at(*found->member_of).name,
+            static_cast<ast::Access>(found->member_access) == ast::Access::Private ? "private" : "protected"));
+        return &(poisoned_ = Symbol{});
+    }
+    return found;
+}
+
+Symbol* TypeResolver::find_scope(const std::vector<std::string>& scope, const ast::TypeSpec* scope_class,
+                                 SourceRange range) {
+    if (scope_class != nullptr && scope.size() == 1) {
+        const auto type = resolve_spec(*scope_class);
+        instance_ = type ? ctx_.type_symbol(type->type) : Symbol{};
+        return &instance_;
+    }
+    return find(std::vector<std::string>(scope.begin(), scope.end() - 1), scope_class, scope.back(), range);
+}
+
+std::optional<std::uint32_t> TypeResolver::find_class(const std::vector<std::string>& scope,
+                                                      const ast::TypeSpec* scope_class, SourceRange range) {
+    const std::vector<std::string> outer(scope.begin(), scope.end() - 1);
+    const Symbol* found = nullptr;
+    Symbol instance;
+    if (scope_class == nullptr) {
+        found = outer.empty() ? ctx_.symbols.lookup(scope.back()) : ctx_.symbols.lookup_qualified(outer, scope.back());
+    } else if (const auto type = resolve_spec(*scope_class); type && ctx_.types.is_record(type->type)) {
+        instance = ctx_.type_symbol(type->type);
+        found = outer.empty() ? &instance
+                              : ctx_.symbols.lookup_inside(*instance.scope, std::span(outer).subspan(1), scope.back());
+    } else if (!type) {
+        return std::nullopt;
+    }
+    if (found == nullptr || found->kind != SymbolKind::Type || !ctx_.types.is_record(found->type)) {
+        if (found == nullptr || found->kind != SymbolKind::Poisoned) {
+            ctx_.report(DiagnosticFactory::unknown_type(range, scope.front(), std::nullopt));
+        }
+        return std::nullopt;
+    }
+    return ctx_.types.info(found->type).decl;
+}
+
 std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec) {
     ResolvedType out;
     out.is_const = spec.is_const;
@@ -91,37 +153,20 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
         ctx_.report(DiagnosticFactory::unsupported_type(spec.range, spec.name));
         return std::nullopt;
     }
-    if (!spec.template_args.empty()) {
+    if (!spec.template_args.empty() || spec.empty_args) {
         if (auto t = ctx_.templates->instantiate_type(spec)) {
             out.type = *t;
             return out;
         }
         return std::nullopt;
     }
-    Symbol* symbol = nullptr;
-    if (!spec.scope.empty()) {
-        symbol = ctx_.symbols.lookup_qualified(spec.scope, spec.name);
-        if (symbol == nullptr) {
-            // `Outer::Inner` for enums nested in nothing else: not supported.
-            ctx_.report(
-                DiagnosticFactory::unknown_type(spec.range, spec.scope.back() + "::" + spec.name, std::nullopt));
-            return std::nullopt;
-        }
-    } else {
-        symbol = ctx_.symbols.lookup(spec.name);
+    const Symbol* const symbol = find(spec, spec.name, spec.range);
+    if (symbol == nullptr && !spec.scope.empty()) {
+        ctx_.report(DiagnosticFactory::unknown_type(spec.range, spec.scope.back() + "::" + spec.name, std::nullopt));
+        return std::nullopt;
     }
     if (symbol != nullptr && symbol->kind == SymbolKind::Type) {
         ctx_.allow_library_name(symbol, spec.range, spec.name);
-        // `Road::length`: the class decides which functions may use its names.
-        if (symbol->member_of && !spec.scope.empty() && ctx_.fn != nullptr && ctx_.fn->function != 0) {
-            const auto access = static_cast<ast::Access>(symbol->member_access);
-            if (!ctx_.expressions->members().accessible(access, *symbol->member_of, ctx_.fn->record)) {
-                ctx_.report(DiagnosticFactory::inaccessible_member(
-                    spec.range, spec.name, ctx_.types.record_at(*symbol->member_of).name,
-                    access == ast::Access::Private ? "private" : "protected"));
-                return std::nullopt;
-            }
-        }
         out.type = symbol->type;
         return out;
     }

@@ -230,7 +230,7 @@ void StatementBinder::bind_other(const ast::Stmt& stmt, std::vector<BStmt>*& out
                            ctx_.declarations->bind_function(f.decl, range);
                        }
                    },
-                   [&](const ast::RecordDef& r) { ctx_.declarations->bind_record(r, range, out); },
+                   [&](const ast::RecordDef& r) { ctx_.declarations->bind_record(r, out); },
                    [&](const ast::EnumDef& e) { ctx_.declarations->bind_enum(e, range); },
                    [&](const ast::AliasDecl& a) { ctx_.declarations->bind_alias(a, range); },
                    [&](const ast::TemplateDecl& t) {

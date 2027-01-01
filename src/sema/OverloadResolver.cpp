@@ -8,6 +8,7 @@
 
 #include "sema/ExpressionBinder.hpp"
 #include "sema/InitializerBinder.hpp"
+#include "sema/InsideClass.hpp"
 #include "sema/Intrinsics.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -15,6 +16,7 @@
 #include "ast/Expr.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace cppi::sema {
@@ -420,7 +422,13 @@ std::optional<std::vector<BExprPtr>> OverloadResolver::prepare(const Callee& cal
                 return std::nullopt;
             }
             auto visible = ctx_.symbols.isolate(*info.params[i].default_home);
-            auto value = ctx_.expressions->bind(*info.params[i].default_value);
+            auto value = [&] {
+                std::optional<ClassAccess> access;  // `void wait(int time = kUsual);`, with a private kUsual
+                if (info.record) {
+                    access.emplace(ctx_, *info.record);
+                }
+                return ctx_.expressions->bind(*info.params[i].default_value);
+            }();
             ctx_.symbols.restore(std::move(visible));
             if (!value) {
                 return std::nullopt;

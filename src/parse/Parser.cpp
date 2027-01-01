@@ -6,6 +6,7 @@
 
 #include "parse/Parser.hpp"
 
+#include "parse/GrammarGaps.hpp"
 #include "parse/SyntaxChecker.hpp"
 #include "parse/TreeConverter.hpp"
 #include "parse/TreeSitterUtils.hpp"
@@ -52,7 +53,8 @@ Parser::~Parser() = default;
 ParseResult Parser::parse(std::string_view source, const SourceMap& map) {
     repair_budget_ = kRepairBudget;
     map_ = map.empty() ? nullptr : &map;
-    ParseResult result = parse_repairing(source, 0);
+    const auto filled = GrammarGaps::fill(source);
+    ParseResult result = parse_repairing(filled ? std::string_view(*filled) : source, 0);
     map_ = nullptr;
     for (Diagnostic& d : result.diagnostics) {
         d.range = map.original(d.range);

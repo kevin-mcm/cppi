@@ -54,9 +54,11 @@ struct TypeSpec {
     /// `consteval` (C++20): also constexpr, and every call is evaluated at compile time.
     bool is_consteval = false;
     bool is_inline = false;                     ///< `inline static int n = 0;` (C++17)
-    std::vector<std::string> scope;             ///< `Shape::Kind` -> {"Shape"}
+    std::vector<std::string> scope;             ///< `Shape::Kind` -> {"Shape"}; `::Kind` -> {""}
+    std::shared_ptr<TypeSpec> scope_class;      ///< `Box<int>::type`: what `scope.front()` stands for
     std::shared_ptr<TypeSpec> auto_constraint;  ///< `std::integral auto` (C++20): the concept
     std::vector<TypeDesc> template_args;        ///< `Box<int>` -> {int}
+    bool empty_args = false;                    ///< `Box<>`: all the arguments are the default ones
 };
 
 /// What one DeclaratorPart adds: `*`, `&`, `&&` or `[n]`.
@@ -79,9 +81,10 @@ struct Declarator {
     std::string name;  ///< empty for abstract declarators (`(int*)p`)
     /// Where the name is written.
     SourceRange range;
-    std::vector<std::string> scope;     ///< `int Counter::count = 0;` defines a static member
-    std::vector<DeclaratorPart> parts;  ///< outermost first
-    std::vector<std::string> bindings;  ///< structured binding `auto [x, y]` (C++17)
+    std::vector<std::string> scope;         ///< `int Counter::count = 0;` defines a static member
+    std::shared_ptr<TypeSpec> scope_class;  ///< `int Counter<T>::count = 0;`: see TypeSpec::scope_class
+    std::vector<DeclaratorPart> parts;      ///< outermost first
+    std::vector<std::string> bindings;      ///< structured binding `auto [x, y]` (C++17)
 };
 
 /// A complete type written in an expression: `(int)x`, `sizeof(Point)`.
@@ -195,7 +198,8 @@ struct NullptrLiteral {};
 struct Identifier {
     /// The unqualified name.
     std::string name;
-    std::vector<std::string> scope;  ///< `Color::Red` -> {"Color"}
+    std::vector<std::string> scope = {};         ///< `Color::Red` -> {"Color"}
+    std::shared_ptr<TypeSpec> scope_class = {};  ///< `Box<int>::count`: see TypeSpec::scope_class
 };
 
 /// A function call: `f(a, b)`, `obj.f(a)`, `Base::f()`, `max<int>(a, b)`.
@@ -205,10 +209,12 @@ struct CallExpr {
     SourceRange callee_range;
     /// Arguments, in order.
     std::vector<Expr> args;
-    std::vector<std::string> scope;       ///< `Base::f()` -> {"Base"}
-    std::vector<TypeDesc> template_args;  ///< `max<int>(a, b)`
-    ExprPtr callee_expr;                  ///< set when the callee is not a plain name (`obj.f`)
-    bool concept_id = false;              ///< `Number<int>`: no parentheses (a concept)
+    std::vector<std::string> scope;         ///< `Base::f()` -> {"Base"}
+    std::shared_ptr<TypeSpec> scope_class;  ///< `Box<int>::make()`: see TypeSpec::scope_class
+    std::vector<TypeDesc> template_args;    ///< `max<int>(a, b)`
+    bool empty_args = false;                ///< `Box<>()`, `max<>(a, b)`
+    ExprPtr callee_expr;                    ///< set when the callee is not a plain name (`obj.f`)
+    bool concept_id = false;                ///< `Number<int>`: no parentheses (a concept)
 };
 
 /// Forward declaration (see Stmt.hpp).

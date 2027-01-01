@@ -23,6 +23,9 @@ struct LambdaExpr;
 
 namespace cppi::sema {
 
+/// Forward declaration (see BoundTree.hpp).
+struct BExpr;
+
 /// The state of the function whose body is being bound.
 struct FunctionContext {
     std::uint32_t function = 0;  ///< id in the function table (0 = the script)
@@ -36,6 +39,7 @@ struct FunctionContext {
     /// A const member function: `*this` is const.
     bool const_this = false;
     bool has_this = true;                      ///< false in static member functions
+    const BExpr* object = nullptr;             ///< a default member initializer: the object that `this` points to
     std::optional<std::uint32_t> result_slot;  ///< records returned through a hidden pointer
     bool deduce_return = false;                ///< lambdas without `-> T`: the first return decides
     bool trial = false;                        ///< bound during a trial: what it uses waits (see PendingBodies)

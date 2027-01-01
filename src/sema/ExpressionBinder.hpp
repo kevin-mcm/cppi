@@ -81,6 +81,10 @@ public:
 
     /// Member lookup, shared with the other binders.
     [[nodiscard]] MemberLookup& members() noexcept { return members_; }
+    /// True if the code being bound can use a member of class `owner` declared with `access`.
+    [[nodiscard]] bool may_use(ast::Access access, std::uint32_t owner) const {
+        return members_.accessible(access, owner, ctx_.fn != nullptr ? ctx_.fn->record : std::nullopt);
+    }
 
     /// Whether `name`, alone in the function being bound, is a data member or a member function:
     /// of its class, of its bases or, in a lambda, of what it captured.

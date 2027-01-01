@@ -79,6 +79,11 @@ std::vector<Scope*> SymbolTable::lasting() {
             if (symbol.kind == SymbolKind::Type || symbol.kind == SymbolKind::Template ||
                 symbol.kind == SymbolKind::Constant) {
                 kept->add(name, symbol);
+            } else if (symbol.kind == SymbolKind::Variable && symbol.constant) {  // `const int kSize = 3;`
+                Symbol constant = symbol;
+                constant.kind = SymbolKind::Constant;
+                constant.value = *symbol.constant;
+                kept->add(name, constant);
             }
         }
         for (Scope* used : scope->usings()) {
@@ -106,7 +111,7 @@ Symbol* SymbolTable::lookup(std::string_view name) {
 Symbol* SymbolTable::lookup_local(std::string_view name) {
     for (auto it = stack_.rbegin(); it != stack_.rend(); ++it) {
         const Scope::Kind kind = (*it)->kind();
-        if (kind == Scope::Kind::Global || kind == Scope::Kind::Namespace) {
+        if (kind != Scope::Kind::Function && kind != Scope::Kind::Block) {
             break;
         }
         if (Symbol* s = (*it)->find(name)) {
@@ -116,32 +121,38 @@ Symbol* SymbolTable::lookup_local(std::string_view name) {
     return nullptr;
 }
 
+/// What `symbol` holds inside: a namespace, or a class with its static members and its types.
+static Scope* inside(const Symbol* symbol) {
+    const bool holds = symbol != nullptr && (symbol->kind == SymbolKind::Namespace || symbol->kind == SymbolKind::Type);
+    return holds ? symbol->scope : nullptr;
+}
+
+Scope* SymbolTable::find_inside(Scope* start, std::span<const std::string> scope) {
+    for (const std::string& name : scope) {
+        if (start == nullptr) {
+            return nullptr;
+        }
+        start = inside(find_in(*start, name));
+    }
+    return start;
+}
+
 Scope* SymbolTable::find_namespace(const std::vector<std::string>& scope) {
     if (scope.empty()) {
         return nullptr;
     }
-    // Namespaces, and classes with static members (their Type symbol has a scope).
-    auto names_scope = [](const Symbol* s) {
-        return s != nullptr && (s->kind == SymbolKind::Namespace || s->kind == SymbolKind::Type) && s->scope != nullptr;
-    };
-    Symbol* first = lookup(scope.front());
-    if (!names_scope(first)) {
-        return nullptr;
-    }
-    Scope* current_scope = first->scope;
-    for (std::size_t i = 1; i < scope.size(); ++i) {
-        Symbol* next = find_in(*current_scope, scope[i]);
-        if (!names_scope(next)) {
-            return nullptr;
-        }
-        current_scope = next->scope;
-    }
-    return current_scope;
+    Scope* const first = scope.front().empty() ? &global() : inside(lookup(scope.front()));
+    return find_inside(first, std::span(scope).subspan(1));
 }
 
 Symbol* SymbolTable::lookup_qualified(const std::vector<std::string>& scope, std::string_view name) {
-    Scope* ns = find_namespace(scope);
-    return ns == nullptr ? nullptr : find_in(*ns, name);
+    Scope* const found = find_namespace(scope);
+    return found == nullptr ? nullptr : find_in(*found, name);
+}
+
+Symbol* SymbolTable::lookup_inside(Scope& start, std::span<const std::string> scope, std::string_view name) {
+    Scope* const found = find_inside(&start, scope);
+    return found == nullptr ? nullptr : find_in(*found, name);
 }
 
 std::vector<std::string> SymbolTable::visible_names(bool (*filter)(const Symbol&)) const {

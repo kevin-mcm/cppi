@@ -82,10 +82,10 @@ struct Symbol {
     /// Namespace: its scope; Type (class): its static members.
     Scope* scope = nullptr;
 
-    // Static data member: the class it belongs to, and its access (ast::Access)
-    /// Static data member: its class.
+    // Static data member, type or enumerator of a class: the class, and its access (ast::Access)
+    /// The class it is a member of.
     std::optional<std::uint32_t> member_of;
-    /// Static data member: its access (an ast::Access).
+    /// Its access there (an ast::Access).
     std::uint8_t member_access = 0;
 };
 
