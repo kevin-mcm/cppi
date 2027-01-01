@@ -87,8 +87,9 @@ public:
     /// The entry of BoundProgram::thrown for exceptions of `type`.
     [[nodiscard]] std::uint32_t thrown_index(TypeRef type);
 
-    /// Destructors of globals, in reverse order of construction.
-    [[nodiscard]] std::vector<BStmt>& global_cleanup() noexcept { return global_cleanup_; }
+    /// Destructors of the objects with static storage, in reverse order of construction. Called once,
+    /// when everything is bound.
+    [[nodiscard]] std::vector<BStmt> global_cleanup();
 
     /// Instantiates a function template's declaration (template parameters
     /// are already visible as types); returns its function id.
@@ -252,6 +253,17 @@ private:
     void bind_fields(std::uint32_t record, const ast::RecordDef& def, std::vector<BStmt>* out, Bodies& bodies);
     /// Binds a type declared inside `record`.
     void bind_member_type(std::uint32_t record, const ast::MemberType& type, std::vector<BStmt>* out, Bodies& bodies);
+    /// Declares a variable. `lasting`: it has static storage.
+    bool declare_object(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
+                        std::vector<BStmt>*& out, BExprPtr loop_element, bool lasting);
+    /// An object of the global area that the program does not name.
+    [[nodiscard]] static BExprPtr global_cell(std::uint32_t offset, TypeRef type = TypeTable::kInt,
+                                              std::uint32_t cells = 1);
+    /// Leaves `cleanup` for the end of the program; `out` is where the object has just been constructed.
+    void destroy_at_exit(std::vector<BStmt> cleanup, SourceRange range, std::vector<BStmt>& out);
+    /// `static int calls = 0;` in a function, whose initialization is `statements`: done before the program
+    /// starts if it is constant, and otherwise the first time that it gets here.
+    void initialize_once(std::vector<BStmt> statements, SourceRange range, std::vector<BStmt>& out);
     /// Declares the friends of `record`; the functions defined in the class are added to `bodies`.
     void declare_friends(std::uint32_t record, const ast::RecordDef& def, Bodies& bodies);
     /// `friend class Barn;`, `friend Barn;`.
@@ -323,8 +335,10 @@ private:
 
     /// The shared analysis state.
     AnalysisContext& ctx_;
-    /// See global_cleanup().
-    std::vector<BStmt> global_cleanup_;
+    /// What destroys each object with static storage, in the order in which they are bound.
+    std::vector<std::vector<BStmt>> exits_;
+    /// Some are static local variables: only running the program tells the order.
+    bool exits_vary_ = false;
     /// See member_pointer(): by function.
     std::map<std::uint32_t, TypeRef> member_pointers_;
     /// See before_script().

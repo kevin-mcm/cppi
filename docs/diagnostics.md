@@ -109,7 +109,17 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | `variadic-macros` | C++11 | | `lambda-copies-this` | C++17 |
 | `va-opt` | C++20 | | `class-template-deduction` | C++17 |
 | `elifdef` | C++23 | | `multidimensional-subscript` | C++23 |
-| `user-defined-literals` | C++11 | | | |
+| `user-defined-literals` | C++11 | | `explicit-object` | C++23 |
+| `friends` | C++98 | | `attributes` | C++11 |
+| `static-locals` | C++98 | | `variable-templates` | C++14 |
+| `template-specialization` | C++98 | | `if-initializers` | C++17 |
+| `dynamic-cast` | C++98 | | `fold-expressions` | C++17 |
+| `unions` | C++98 | | `nested-namespaces` | C++17 |
+| `variadic-templates` | C++11 | | `using-enum` | C++20 |
+| `decltype` | C++11 | | `template-lambdas` | C++20 |
+| `trailing-return-types` | C++11 | | `constinit` | C++20 |
+| `raw-strings` | C++11 | | `if-consteval` | C++23 |
+| `inherited-constructors` | C++11 | | | |
 
 `concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) is recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
 

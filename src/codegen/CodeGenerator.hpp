@@ -82,6 +82,14 @@ private:
     void loop(const sema::BLoop& l, SourceRange range);
     /// Generates a `switch`: comparisons and jumps to its labels.
     void switch_statement(const sema::BSwitch& s, SourceRange range);
+    /// A static local variable, initialized only once.
+    void once(const sema::BOnce& o, SourceRange range);
+    /// Writes down which object was constructed, if the order is needed to end them.
+    void at_exit(const sema::BAtExit& object, SourceRange range);
+    /// Leaves a number on the stack.
+    void push_number(std::int64_t bits, SourceRange range);
+    /// Writes a number in a global cell.
+    void store_global(std::uint32_t cell, std::int64_t bits, SourceRange range);
     /// Generates a `return`, running pending cleanups first.
     void return_statement(const sema::BReturn& r, SourceRange range);
     /// Generates a `try` block, its handler and its catch table.

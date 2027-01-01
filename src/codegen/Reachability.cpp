@@ -124,6 +124,7 @@ void Reachability::statement(const BStmt& s) {
                        statement(*t.body);
                        statements(t.handlers);
                    },
+                   [&](const BOnce& o) { statement(*o.body); },
                    [&](const auto&) {},
                },
                s.node);

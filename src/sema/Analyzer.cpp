@@ -84,11 +84,10 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
                 statements.bind(statement, out);
             }
         }
-        for (std::vector<BStmt>* const setup : {&body.statements, &declarations.global_cleanup()}) {
-            for (BStmt& statement : *setup) {
-                statement.library = true;
-            }
+        for (BStmt& statement : body.statements) {
+            statement.library = true;
         }
+        ctx.program.threads = ctx.symbols.lookup_qualified({"std"}, "thread") != nullptr;
         // Library names newer than C++98 remember their standard (E0304).
         if (Scope* std_scope = ctx.symbols.find_namespace({"std"})) {
             for (const std::string& name : library::names()) {
@@ -105,7 +104,7 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
 
     BoundFunction& bound = ctx.program.functions.front();
     bound.body = std::move(body);
-    bound.body.cleanup = std::move(declarations.global_cleanup());
+    bound.body.cleanup = declarations.global_cleanup();
     bound.frame_cells = script_ctx.frame.size();
     bound.defined = true;
 

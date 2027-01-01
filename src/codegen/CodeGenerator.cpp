@@ -7,6 +7,7 @@
 #include "codegen/CodeGenerator.hpp"
 
 #include "codegen/Reachability.hpp"
+#include "sema/Intrinsics.hpp"
 #include "support/Overloaded.hpp"
 
 #include <algorithm>
@@ -398,12 +399,65 @@ void CodeGenerator::statement(const BStmt& s) {
                        emit(OpCode::EndCatch, range);
                        emit(OpCode::FreeCaught, range);
                    },
+                   [&](const BOnce& o) { once(o, range); },
+                   [&](const BAtExit& o) { at_exit(o, range); },
                },
                s.node);
     unpriced_ = !priced;
     if (s.counted) {
         count_from(start);
     }
+}
+
+void CodeGenerator::once(const BOnce& o, SourceRange range) {
+    const std::uint32_t end = new_label();
+    const bool unpriced = std::exchange(unpriced_, true);
+    emit(OpCode::LoadGlobal, range, o.done);
+    adjust(1);
+    jump(OpCode::JumpIfTrue, end, range);
+    adjust(-1);
+    unpriced_ = unpriced;
+    statement(*o.body);
+    unpriced_ = true;
+    store_global(o.done, 1, range);
+    unpriced_ = unpriced;
+    bind_label(end);
+}
+
+void CodeGenerator::at_exit(const BAtExit& object, SourceRange range) {
+    if (!program_.exit_order) {
+        return;
+    }
+    const bool unpriced = std::exchange(unpriced_, true);
+    const std::uint32_t last = *program_.exit_order;
+    if (program_.threads) {  // two threads may be constructing objects: a sequentially consistent exchange
+        emit_wide(OpCode::GlobalAddr, range, last, 1);
+        adjust(1);
+        push_number(2, range);
+        push_number(5, range);
+        emit(OpCode::Intrinsic, range, static_cast<std::uint32_t>(sema::Intrinsic::AtomicBegin), 3);
+        adjust(-3);
+    }
+    emit(OpCode::LoadGlobal, range, last);
+    adjust(1);
+    emit(OpCode::StoreGlobal, range, last + 1 + object.object);
+    adjust(-1);
+    store_global(last, object.object + 1, range);
+    if (program_.threads) {
+        emit(OpCode::Intrinsic, range, static_cast<std::uint32_t>(sema::Intrinsic::AtomicEnd), 0);
+    }
+    unpriced_ = unpriced;
+}
+
+void CodeGenerator::push_number(std::int64_t bits, SourceRange range) {
+    emit(OpCode::PushConst, range, constants_.intern(bits, std::to_string(bits)));
+    adjust(1);
+}
+
+void CodeGenerator::store_global(std::uint32_t cell, std::int64_t bits, SourceRange range) {
+    push_number(bits, range);
+    emit(OpCode::StoreGlobal, range, cell);
+    adjust(-1);
 }
 
 void CodeGenerator::loop(const BLoop& l, SourceRange range) {

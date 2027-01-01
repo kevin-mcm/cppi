@@ -21,6 +21,7 @@
 #include "support/Overloaded.hpp"
 
 #include <algorithm>
+#include <iterator>
 #include <utility>
 #include <variant>
 
@@ -110,6 +111,23 @@ bool DeclarationBinder::bind_loop_variable(const ast::DeclStmt& decl, BExprPtr e
 
 bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
                                          std::vector<BStmt>*& out, BExprPtr loop_element) {
+    const bool global = ctx_.symbols.at_global_scope() && ctx_.fn->function == 0;
+    if (!spec.is_static || global || !var.declarator.scope.empty()) {
+        return declare_object(spec, var, range, out, std::move(loop_element), global);
+    }
+    // A static local variable: it lives as the global ones do, and is initialized the first time.
+    std::vector<BStmt> first_time;
+    std::vector<BStmt>* initialization = &first_time;
+    if (!ctx_.features.allow(Feature::StaticLocals, range) ||
+        !declare_object(spec, var, range, initialization, nullptr, true)) {
+        return false;
+    }
+    initialize_once(std::move(first_time), range, *out);
+    return true;
+}
+
+bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
+                                       std::vector<BStmt>*& out, BExprPtr loop_element, bool lasting) {
     TypeTable& types = ctx_.types;
     // `auto [x, y] = e;` declares a hidden variable holding e; x and y refer into it.
     const std::string hidden =
@@ -125,7 +143,6 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     if (!var.declarator.scope.empty()) {
         return define_static_member(spec, var, range, out);
     }
-    const bool global = ctx_.symbols.at_global_scope() && ctx_.fn->function == 0;
     auto poison_name = [&]() {
         Symbol p;
         p.kind = SymbolKind::Poisoned;
@@ -133,11 +150,6 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     };
     // Note: every early exit below reports why.
 
-    if (spec.is_static && !global) {
-        ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "static local variable"));
-        poison_name();
-        return false;
-    }
     auto resolved = ctx_.templates->lacks_arguments(spec) && var.declarator.parts.empty()
                         ? deduce_class(spec, var)
                         : ctx_.type_resolver->resolve(spec, var.declarator);
@@ -201,8 +213,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
             const TypeRef array = bound_init->type;
             const std::uint32_t cells = types.cells(array);
             std::uint32_t offset = 0;
-            const bool at_top = ctx_.symbols.at_global_scope() && ctx_.fn->function == 0;
-            if (at_top) {
+            if (lasting) {
                 offset = ctx_.program.global_cells;
                 ctx_.program.global_cells += cells;
             } else {
@@ -211,11 +222,11 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
             Symbol whole;
             whole.kind = SymbolKind::Variable;
             whole.type = array;
-            whole.global = at_top;
+            whole.global = lasting;
             whole.offset = offset;
             BVar slot;
             slot.offset = offset;
-            slot.global = at_top;
+            slot.global = lasting;
             slot.cells = cells;
             out->push_back(
                 wrap(range, BCopy{ExpressionBinder::make(array, true, range, slot), std::move(bound_init), cells}));
@@ -273,7 +284,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     std::optional<std::uint32_t> adopted;
     std::vector<BStmt> adopted_init;
     bool built_in_place = false;  // a global built directly by the call that returns it
-    if (bound_init && !global && !reference && types.is_record(type) && bound_init->type == type &&
+    if (bound_init && !lasting && !reference && types.is_record(type) && bound_init->type == type &&
         bound_init->expiring) {
         if (auto* temp = std::get_if<BTemp>(&bound_init->node); temp != nullptr && !temp->init) {
             adopted = temp->offset;
@@ -300,13 +311,14 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     std::uint32_t offset = 0;
     if (adopted) {
         offset = *adopted;
-    } else if (global) {
+    } else if (lasting) {
         offset = ctx_.program.global_cells;
         ctx_.program.global_cells += cells;
     } else {
         offset = ctx_.allocate_local(cells);
     }
-    if (!adopted && global && bound_init && types.is_record(type) && bound_init->type == type && bound_init->expiring) {
+    if (!adopted && lasting && bound_init && types.is_record(type) && bound_init->type == type &&
+        bound_init->expiring) {
         if (auto* call = std::get_if<BCall>(&bound_init->node); call != nullptr && call->result_temp) {
             // The function writes its result straight into the global.
             auto& temps = ctx_.fn->temporaries;
@@ -333,7 +345,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     Symbol symbol;
     symbol.kind = SymbolKind::Variable;
     symbol.range = var.declarator.range;
-    symbol.global = global;
+    symbol.global = lasting;
     symbol.reference = reference;
     symbol.offset = offset;
     symbol.type = reference ? types.info(type).target : type;
@@ -346,7 +358,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
         }
         return false;
     }
-    if (global) {
+    if (lasting) {
         ctx_.program.globals.push_back(GlobalDebug{name, offset, symbol.type});
     } else {
         ctx_.program.functions[ctx_.fn->function].locals.push_back(
@@ -357,7 +369,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     // The slot itself (for references: the cell holding the address).
     BVar slot;
     slot.offset = offset;
-    slot.global = global;
+    slot.global = lasting;
     slot.cells = cells;
     slot.name = name;
     auto target = ExpressionBinder::make(reference ? types.pointer_to(symbol.type, symbol.is_const) : type, true,
@@ -387,7 +399,7 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
     } else if (bound_init) {
         ok = ctx_.initializers->initialize_from(std::move(target), type, std::move(bound_init), *out);
     } else {
-        ok = ctx_.initializers->initialize(std::move(target), type, var, !global, *out);
+        ok = ctx_.initializers->initialize(std::move(target), type, var, !lasting, *out);
     }
     if (!ok) {
         declared->kind = SymbolKind::Poisoned;
@@ -395,6 +407,10 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
         return false;
     }
     std::vector<BStmt> temps_cleanup = ctx_.statements->release_temporaries(temps_mark);
+    if (reference && lasting && ctx_.fn->function != 0 && !temps_cleanup.empty()) {
+        ctx_.report(DiagnosticFactory::declaration_not_allowed(range, "static reference to a temporary"));
+        return false;
+    }
     if (reference && !temps_cleanup.empty()) {
         // A temporary bound to a reference lives as long as the reference.
         BBlock nested;
@@ -425,11 +441,10 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
 
     if (!reference && ctx_.initializers->needs_destruction(type)) {
         auto object = ExpressionBinder::make(type, true, range, slot);
-        if (global) {
+        if (lasting) {
             std::vector<BStmt> cleanup;
             ctx_.initializers->destroy(std::move(object), type, cleanup);
-            global_cleanup_.insert(global_cleanup_.begin(), std::make_move_iterator(cleanup.begin()),
-                                   std::make_move_iterator(cleanup.end()));
+            destroy_at_exit(std::move(cleanup), range, *out);
         } else {
             BBlock nested;
             ctx_.initializers->destroy(std::move(object), type, nested.cleanup);
@@ -441,6 +456,105 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
         return bind_structured(*declared, var, range, *out);
     }
     return true;
+}
+
+void DeclarationBinder::destroy_at_exit(std::vector<BStmt> cleanup, SourceRange range, std::vector<BStmt>& out) {
+    for (BStmt& statement : cleanup) {
+        statement.library = ctx_.library_depth > 0;
+    }
+    out.push_back(wrap(range, BAtExit{static_cast<std::uint32_t>(exits_.size())}));
+    exits_.push_back(std::move(cleanup));
+}
+
+std::vector<BStmt> DeclarationBinder::global_cleanup() {
+    std::vector<BStmt> all;
+    if (!exits_vary_) {  // the last one constructed is the last one bound
+        for (auto it = exits_.rbegin(); it != exits_.rend(); ++it) {
+            std::ranges::move(*it, std::back_inserter(all));
+        }
+        return all;
+    }
+    // while (last != 0) { if (last == 2) { last = before_2; object_2.~Two(); } if (last == 1) { ... } }
+    const SourceRange none;
+    const std::uint32_t last = ctx_.program.global_cells;
+    ctx_.program.exit_order = last;
+    ctx_.program.global_cells += 1 + static_cast<std::uint32_t>(exits_.size());
+    const auto read = [&](std::uint32_t cell) { return ctx_.expressions->to_rvalue(global_cell(cell)); };
+    const auto compare = [&](BinOp op, std::size_t object) {
+        auto number = ExpressionBinder::make(TypeTable::kInt, false, none, BConst{static_cast<std::int64_t>(object)});
+        return std::move(*ExpressionBinder::make(TypeTable::kBool, false, none,
+                                                 BBinary{op, ScalarKind::Int32, read(last), std::move(number), 1}));
+    };
+    BBlock body;
+    for (std::size_t object = exits_.size(); object > 0; --object) {
+        BBlock end;
+        end.statements.push_back(
+            wrap(none, BStore{global_cell(last), read(last + static_cast<std::uint32_t>(object))}));
+        std::ranges::move(exits_[object - 1], std::back_inserter(end.statements));
+        BIf is_last{compare(BinOp::Eq, object), std::make_unique<BStmt>(wrap(none, std::move(end))), nullptr, {}};
+        body.statements.push_back(wrap(none, std::move(is_last)));
+    }
+    BLoop loop;
+    loop.condition = compare(BinOp::Ne, 0);
+    loop.body = std::make_unique<BStmt>(wrap(none, std::move(body)));
+    all.push_back(wrap(none, std::move(loop)));
+    all.back().library = true;
+    return all;
+}
+
+BExprPtr DeclarationBinder::global_cell(std::uint32_t offset, TypeRef type, std::uint32_t cells) {
+    BVar slot;
+    slot.offset = offset;
+    slot.global = true;
+    slot.cells = cells;
+    return ExpressionBinder::make(type, true, SourceRange{}, slot);
+}
+
+void DeclarationBinder::initialize_once(std::vector<BStmt> statements, SourceRange range, std::vector<BStmt>& out) {
+    const auto constant = [&](const BStmt& s) {
+        const auto* const store = std::get_if<BStore>(&s.node);
+        return std::holds_alternative<BZero>(s.node) ||
+               (store != nullptr && (std::holds_alternative<BConst>(store->value->node) ||
+                                     ctx_.constants.integer(*store->value).has_value()));
+    };
+    if (std::ranges::all_of(statements, constant)) {  // done before the program starts
+        for (BStmt& statement : statements) {
+            statement.library = true;
+            before_script_.push_back(std::move(statement));
+        }
+        return;
+    }
+    exits_vary_ = exits_vary_ || std::ranges::any_of(statements, [](const BStmt& s) {
+                      return std::holds_alternative<BAtExit>(s.node);
+                  });
+    BBlock body;
+    body.statements = std::move(statements);
+    BStmt once = wrap(range, BOnce{ctx_.program.global_cells++, std::make_unique<BStmt>(wrap(range, std::move(body)))});
+    if (!ctx_.program.threads) {
+        out.push_back(std::move(once));
+        return;
+    }
+    // Only one thread initializes it, and the others wait: what a std::mutex does.
+    const std::uint32_t mutex = ctx_.program.global_cells;
+    ctx_.program.global_cells += 2;
+    const auto call = [&](Intrinsic which, std::initializer_list<std::int64_t> numbers) {
+        std::vector<BExprPtr> args;
+        args.push_back(ExpressionBinder::make(ctx_.types.pointer_to(TypeTable::kLong), false, range,
+                                              BAddressOf{global_cell(mutex, TypeTable::kLong, 2)}));
+        for (const std::int64_t number : numbers) {
+            args.push_back(ExpressionBinder::make(TypeTable::kLong, false, range, BConst{number}));
+        }
+        const Callee callee{.id = static_cast<std::uint32_t>(which), .intrinsic = true};
+        BStmt statement =
+            wrap(range, BExprStmt{std::move(*ctx_.expressions->make_call(callee, std::move(args), range))});
+        statement.library = true;
+        return statement;
+    };
+    BBlock guarded;
+    guarded.statements.push_back(call(Intrinsic::Lock, {0, -1}));
+    guarded.statements.push_back(std::move(once));
+    guarded.cleanup.push_back(call(Intrinsic::Unlock, {0}));
+    out.push_back(wrap(range, std::move(guarded)));
 }
 
 std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec& spec, const ast::VarDeclarator& var) {
@@ -1635,8 +1749,7 @@ bool DeclarationBinder::initialize_static_member(Symbol& member, const ast::Type
     if (info.needs_construction && ctx_.initializers->needs_destruction(type)) {
         std::vector<BStmt> cleanup;
         ctx_.initializers->destroy(ExpressionBinder::make(type, true, range, slot), type, cleanup);
-        global_cleanup_.insert(global_cleanup_.begin(), std::make_move_iterator(cleanup.begin()),
-                               std::make_move_iterator(cleanup.end()));
+        destroy_at_exit(std::move(cleanup), range, out);
     }
     return true;
 }

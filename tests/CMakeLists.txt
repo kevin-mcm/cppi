@@ -20,6 +20,7 @@ add_executable(
   unit/CompletenessTest.cpp
   unit/MemberTypesTest.cpp
   unit/FriendsTest.cpp
+  unit/StaticLocalsTest.cpp
   unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp
   unit/DiagnosticsTest.cpp

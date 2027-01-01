@@ -111,6 +111,25 @@ enum class Feature : std::uint8_t {
     UserDefinedLiterals,        ///< C++11: `100ms`, `"text"s` and the `operator""_km` of a program
     ClassTemplateDeduction,     ///< C++17: `std::pair p(1, 2.5);`, a class template without its `<...>`
     Friends,                    ///< C++98: `friend class Barn;`, `friend int peek(const Cow& c);`
+    StaticLocals,               ///< C++98: `static int calls = 0;` in a function
+    TemplateSpecialization,     ///< C++98: `template <> struct Name<int> { ... };`
+    DynamicCast,                ///< C++98: `dynamic_cast<Cow*>(animal)`
+    Unions,                     ///< C++98: `union Value { int i; double d; };`
+    VariadicTemplates,          ///< C++11: `template <class... Args>` and `sizeof...(Args)`
+    Decltype,                   ///< C++11: `decltype(x + y) z;`
+    TrailingReturnTypes,        ///< C++11: `auto add(int a, int b) -> int`
+    RawStrings,                 ///< C++11: `R"(C:\new)"`
+    InheritedConstructors,      ///< C++11: `using Animal::Animal;`
+    Attributes,                 ///< C++11: `[[nodiscard]] int count();`
+    VariableTemplates,          ///< C++14: `template <class T> constexpr T pi = T(3.14);`
+    IfInitializers,             ///< C++17: `if (int n = count(); n > 0)`, also in a `switch`
+    FoldExpressions,            ///< C++17: `(args + ...)`
+    NestedNamespaces,           ///< C++17: `namespace farm::barn { ... }`
+    UsingEnum,                  ///< C++20: `using enum Color;`
+    TemplateLambdas,            ///< C++20: `[]<class T>(T x) { ... }`
+    Constinit,                  ///< C++20: `constinit int cows = 4;`
+    IfConsteval,                ///< C++23: `if consteval { ... }`
+    ExplicitObject,             ///< C++23: `int get(this const Box& self)`
 
     Count  // must stay last
 };

@@ -58,8 +58,14 @@ struct BoundProgram {
     std::deque<BoundFunction> functions;  ///< [0] is the script (a deque: references stay valid)
     /// Size of the global area.
     std::uint32_t global_cells = 0;
+    /// It uses the library of threads (see library::Prelude::concurrency()).
+    bool threads = false;
     /// Global variables, for debuggers.
     std::vector<GlobalDebug> globals;
+    /// The global cells that keep the order in which the objects that end with the program were
+    /// constructed, when only running it can tell: the number of the last one (from 1; 0: none), and
+    /// then, for each object, the one that was the last before it.
+    std::optional<std::uint32_t> exit_order;
     /// Every type the program uses.
     std::shared_ptr<TypeTable> types;
     /// Types thrown by some `throw`.

@@ -502,6 +502,21 @@ struct BTry {
 /// The exception being handled is destroyed (unless it was rethrown).
 struct BEndCatch {};
 
+/// Initializes a static local variable: `body` runs the first time that the program gets here.
+struct BOnce {
+    /// The global cell that tells whether it has run.
+    std::uint32_t done = 0;
+    /// The initialization.
+    BStmtPtr body;
+};
+
+/// An object that is destroyed when the program ends has just been constructed
+/// (see BoundProgram::exit_order).
+struct BAtExit {
+    /// Its number, in the order in which they are bound.
+    std::uint32_t object = 0;
+};
+
 /// A bound statement: its source range and node.
 struct BStmt {
     /// Where it is in the source.
@@ -512,7 +527,7 @@ struct BStmt {
     bool library = false;
     /// The node itself.
     std::variant<BExprStmt, BStore, BCopy, BZero, BUninit, BInitHeaders, BBlock, BIf, BLoop, BBreak, BContinue, BReturn,
-                 BSwitch, BThrow, BTry, BEndCatch>
+                 BSwitch, BThrow, BTry, BEndCatch, BOnce, BAtExit>
         node;
 };
 
