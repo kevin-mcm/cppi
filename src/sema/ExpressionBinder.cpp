@@ -2636,6 +2636,9 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
         ctx_.report(DiagnosticFactory::unsupported_type(range, "auto"));
         return nullptr;
     }
+    if (c.kind == ast::CastKind::Dynamic) {
+        return dynamic_cast_to(target->type, *c.operand, range);
+    }
     if (c.kind == ast::CastKind::List) {
         // `Order{5, 2}`, `Point{1, 2}`, `int{3}`: direct-list-initialization (C++11).
         const auto* list = std::get_if<ast::InitList>(&c.operand->node);
@@ -2672,6 +2675,15 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
         operand->lvalue = false;
         return operand;
     }
+    if (types.is_reference(target->type)) {
+        if (auto object = bind(*c.operand); object && object->lvalue) {
+            if (auto seen = cast_to_reference(object, target->type, range)) {
+                return seen;
+            }
+        } else if (!object) {
+            return nullptr;
+        }
+    }
     auto operand = bind_rvalue(*c.operand);
     if (!operand) {
         return nullptr;
@@ -2706,6 +2718,84 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
     auto out = ctx_.conversions.cast(std::move(operand), target->type);
     out->range = range;
     return out;
+}
+
+BExprPtr ExpressionBinder::cast_to_reference(BExprPtr& object, TypeRef type, SourceRange range) {
+    TypeTable& types = ctx_.types;
+    const TypeInfo reference = types.info(type);
+    const bool is_const = object->is_const || reference.target_const;
+    BExprPtr out;
+    if (object->type == reference.target) {
+        out = std::move(object);
+    } else if (!types.is_record(object->type) || !types.is_record(reference.target)) {
+        return nullptr;
+    } else {
+        const std::uint32_t from = types.info(object->type).decl;
+        const std::uint32_t to = types.info(reference.target).decl;
+        if (ctx_.hierarchy.find_base(from, to)) {
+            out = base_subobject(std::move(object), to);
+        } else if (const auto path = ctx_.hierarchy.find_base(to, from); path && !path->via_virtual) {
+            // From a base to a class derived from it: the same as with pointers.
+            const TypeRef address = types.pointer_to(object->type, is_const);
+            auto pointer = make(address, false, range, BAddressOf{std::move(object)});
+            pointer = ctx_.conversions.cast(std::move(pointer), types.pointer_to(reference.target, is_const));
+            out = make(reference.target, true, range, BDeref{std::move(pointer), types.cells(reference.target)});
+        } else {
+            return nullptr;
+        }
+    }
+    out->range = range;
+    out->is_const = is_const;
+    out->expiring = types.is_rvalue_reference(type);
+    return out;
+}
+
+BExprPtr ExpressionBinder::dynamic_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range) {
+    TypeTable& types = ctx_.types;
+    const bool reference = types.is_reference(type);
+    auto operand = reference ? bind(expr) : bind_rvalue(expr);
+    if (!operand) {
+        return nullptr;
+    }
+    // What is known of the object before running: its class, and if it can be changed.
+    const TypeRef from = operand->type;
+    const bool points = !reference && types.is_pointer(from) && types.is_pointer(type);
+    const TypeRef source = points ? types.info(from).target : from;
+    const bool source_const = points ? types.info(from).target_const : operand->is_const;
+    const TypeInfo target = types.info(type);
+    if (!(points || (reference && operand->lvalue)) || !types.is_record(source) || !types.is_record(target.target) ||
+        (source_const && !target.target_const)) {
+        ctx_.report(DiagnosticFactory::cannot_convert(range, types.name(from), types.name(type)));
+        return nullptr;
+    }
+    const std::uint32_t wanted = types.info(target.target).decl;
+    const std::uint32_t known = types.info(source).decl;
+    if (wanted == known || ctx_.hierarchy.find_base(known, wanted)) {  // to a base: nothing to ask
+        return reference ? cast_to_reference(operand, type, range) : convert_to(std::move(operand), type);
+    }
+    if (!types.record_at(known).has_header) {
+        ctx_.report(DiagnosticFactory::not_polymorphic(range, types.name(source)));
+        return nullptr;
+    }
+    BConvert dynamic;
+    dynamic.conv = Conv::DynamicCast;
+    dynamic.record = wanted;
+    if (!reference) {
+        dynamic.operand = std::move(operand);
+        return make(type, false, range, std::move(dynamic));
+    }
+    dynamic.operand = make(types.pointer_to(source), false, range, BAddressOf{std::move(operand)});
+    std::vector<BExprPtr> args;
+    args.push_back(make(types.pointer_to(target.target), false, range, std::move(dynamic)));
+    const Symbol* const check = ctx_.symbols.lookup_qualified({"std"}, "__cast_result");
+    const auto candidates = ctx_.templates->function_candidates(*check, {args.front().get()}, range);
+    auto found = call_candidates("__cast_result", candidates, std::move(args), range, range, nullptr, false);
+    if (!found) {
+        return nullptr;
+    }
+    auto object = make(target.target, true, range, BDeref{std::move(found), types.cells(target.target)});
+    object->is_const = target.target_const;
+    return object;
 }
 
 std::optional<std::optional<TypeRef>> ExpressionBinder::named_class(const ast::Expr& expr) {

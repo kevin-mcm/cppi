@@ -22,6 +22,7 @@ add_executable(
   unit/FriendsTest.cpp
   unit/StaticLocalsTest.cpp
   unit/SyntaxTest.cpp
+  unit/CastsTest.cpp
   unit/ProgramTableTest.cpp
   unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp

@@ -7,6 +7,7 @@
 #include "codegen/CodeGenerator.hpp"
 
 #include "codegen/Reachability.hpp"
+#include "sema/ClassHierarchy.hpp"
 #include "sema/Intrinsics.hpp"
 #include "support/Overloaded.hpp"
 
@@ -87,7 +88,35 @@ std::shared_ptr<const ProgramData> CodeGenerator::generate(const BoundProgram& p
             data->functions[id].entry = FunctionMeta::kNoCode;
         }
     }
+    gen.describe_casts();
     return data;
+}
+
+void CodeGenerator::describe_casts() {
+    const sema::ClassHierarchy hierarchy(types_);
+    for (std::uint32_t r = 0; r < out_.records.size() && !cast_targets_.empty(); ++r) {
+        RecordMeta& meta = out_.records[r];
+        for (const std::uint32_t target : cast_targets_) {
+            if (meta.header_offsets.empty()) {
+                break;  // no pointer to an object of it says its class
+            }
+            if (target == r) {
+                meta.casts.emplace_back(target, 0);
+            } else if (const auto path = hierarchy.find_base(r, target); path && !path->ambiguous) {
+                std::uint32_t offset = path->offset;
+                if (path->via_virtual) {
+                    const auto& bases = meta.virtual_bases;
+                    const auto base =
+                        std::ranges::find(bases, path->virtual_base, [](const auto& b) { return b.first; });
+                    if (base == bases.end()) {
+                        continue;
+                    }
+                    offset = base->second + path->offset_in_virtual;
+                }
+                meta.casts.emplace_back(target, offset);
+            }
+        }
+    }
 }
 
 void CodeGenerator::build_metadata() {
@@ -755,6 +784,11 @@ void CodeGenerator::value(const BExpr& e) {
                                      c.virtual_base ? *c.virtual_base + 1 : 0);
                            return;
                        }
+                       if (c.conv == Conv::DynamicCast) {
+                           emit(OpCode::DynamicCast, range, c.record);
+                           cast_targets_.insert(c.record);
+                           return;
+                       }
                        conversion(c.conv, range);
                    },
                    [&](const BComma& c) {
@@ -855,7 +889,9 @@ bool CodeGenerator::constant_shape(const BExpr& e) const {
             [&](const BConditional& c) {
                 return constant_shape(*c.condition) && constant_shape(*c.then_expr) && constant_shape(*c.else_expr);
             },
-            [&](const BConvert& c) { return c.conv != Conv::PtrOffset && constant_shape(*c.operand); },
+            [&](const BConvert& c) {
+                return c.conv != Conv::PtrOffset && c.conv != Conv::DynamicCast && constant_shape(*c.operand);
+            },
             [](const auto&) { return false; },
         },
         e.node);
@@ -1367,7 +1403,8 @@ void CodeGenerator::conversion(Conv conv, SourceRange range) {
         case Conv::ULongToDouble: emit(OpCode::ULongToDouble, range); break;
         case Conv::Retype:  // same bits, another type: nothing to do at runtime
         case Conv::ArrayDecay:
-        case Conv::PtrOffset: break;  // decay and offset: handled by the caller
+        case Conv::PtrOffset:
+        case Conv::DynamicCast: break;  // handled by the caller
     }
 }
 

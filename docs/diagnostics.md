@@ -73,6 +73,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0243 | `template-too-deep` | `template` | The instances of a template need one another without end (`template <class T> int g(T t) { Box<T> b; return g(b); }`), or too many: more than 1024 one after another, more than 10000 in all, or types more than 128 deep one inside another (`Box<Box<Box<int>>>` is 3 deep). The case that stops it is probably missing. With `auto` as the return type, which is known only after binding the body, about 100 one inside another fit. It is reported where the template asks for the next one, and the analysis ends there. |
 | E0244 | `unused-result` | `function` | *Warning*: the result of a `[[nodiscard]]` function, or of one that returns a `[[nodiscard]]` class, is not used (C++17). |
 | E0245 | `deprecated-function` | `function`, `[reason]` | *Warning*: a call to a `[[deprecated("reason")]]` function (C++14). |
+| E0246 | `not-polymorphic` | `class` | `dynamic_cast` from a class without virtual functions, whose objects do not know their class. |
 
 ## 3xx · Language features
 

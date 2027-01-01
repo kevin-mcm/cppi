@@ -206,6 +206,8 @@ public:
     [[nodiscard]] static Diagnostic template_too_deep(SourceRange range, const std::string& name);
     /// DiagCode::UnusedResult (E0244); warning; args: function.
     [[nodiscard]] static Diagnostic unused_result(SourceRange range, const std::string& function);
+    /// DiagCode::NotPolymorphic (E0246); args: class.
+    [[nodiscard]] static Diagnostic not_polymorphic(SourceRange range, const std::string& name);
     /// DiagCode::DeprecatedFunction (E0245); warning; args: function, [reason].
     [[nodiscard]] static Diagnostic deprecated_function(SourceRange range, const std::string& function,
                                                         const std::string& reason);

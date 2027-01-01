@@ -158,6 +158,9 @@ struct RecordMeta {
     /// Every polymorphic subobject.
     std::vector<Subobject> subobjects;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> virtual_bases;  ///< (record, offset)
+    /// Where a complete object has each class that some `dynamic_cast` asks for: (record, offset).
+    /// Without those that it has twice.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> casts;
 };
 
 /// A type some `throw` uses.

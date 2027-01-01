@@ -96,6 +96,7 @@ constexpr Header kHeaders[] = {
     {"system_error", Standard::Cpp11, {}},
     {"thread", Standard::Cpp11, {}},
     {"tuple", Standard::Cpp11, {}},
+    {"typeinfo", Standard::Cpp98, {}},
     {"utility", Standard::Cpp98, {}},
     {"variant", Standard::Cpp17, {}},
     {"vector", Standard::Cpp98, {}},

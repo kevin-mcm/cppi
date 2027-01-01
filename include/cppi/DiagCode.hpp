@@ -80,6 +80,7 @@ enum class DiagCode : std::uint16_t {
     TemplateTooDeep = 243,          ///< args: template (it needs too many instances of itself)
     UnusedResult = 244,             ///< warning; args: function (`[[nodiscard]]`, C++17)
     DeprecatedFunction = 245,       ///< warning; args: function, [reason] (`[[deprecated]]`, C++14)
+    NotPolymorphic = 246,           ///< args: class (`dynamic_cast` from a class without `virtual`)
     // Language features -------------------------------------------------
     FeatureLocked = 300,            ///< args: feature
     FeatureRequiresStandard = 301,  ///< args: feature, required, current

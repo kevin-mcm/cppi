@@ -240,6 +240,11 @@ private:
     /// The class that an expression like `Point` or `Box<int>` names, or nullopt if it is no class; the
     /// inner nullopt: it is one, but not valid (already reported).
     std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr);
+    /// `static_cast<type>(object)` for a reference: the same object, as its class, a base or a class
+    /// derived from it. Nullptr, with `object` as it was, for any other type: it is converted.
+    BExprPtr cast_to_reference(BExprPtr& object, TypeRef type, SourceRange range);
+    /// `dynamic_cast<type>(expr)`: null, or std::bad_cast for a reference, if the object is not of that class.
+    BExprPtr dynamic_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range);
     /// `sizeof`.
     BExprPtr size_of(const ast::SizeofExpr& s, SourceRange range);
     /// The type of the data member that `desc`, which reads like a type, names: `Point::x`.

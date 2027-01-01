@@ -80,6 +80,7 @@ constexpr MessageEntry kDiagnostics[] = {
     {"template-too-deep", "the template '{template}' needs too many versions of itself: check that it stops"},
     {"unused-result", "the result of '{function}' is not used"},
     {"deprecated-function", "'{function}' should not be used any more[: {reason}]"},
+    {"not-polymorphic", "'{class}' has no virtual function: dynamic_cast cannot ask for the real class of its objects"},
     {"constraints-not-satisfied", "the arguments do not satisfy the constraints of '{function}'[: {constraint}]"},
     {"stack-overflow", "stack overflow: more than {depth} nested calls"},
     {"out-of-memory", "out of memory"},

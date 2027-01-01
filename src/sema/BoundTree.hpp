@@ -117,6 +117,9 @@ enum class Conv : std::uint8_t {
     Retype,      ///< same bits, different type (enum -> int)
     ArrayDecay,  ///< array lvalue -> pointer to its first element
     PtrOffset,   ///< derived* -> base*: add `offset` cells (null stays null)
+    /// Pointer to an object of a polymorphic class -> to the part of `record` of the same complete object,
+    /// or null if it has none.
+    DynamicCast,
 };
 
 // --- Expressions ----------------------------------------------------------------------
@@ -296,6 +299,7 @@ struct BConvert {
     /// PtrOffset through a virtual base: its record index; its position is
     /// read from the object's header at runtime, then `offset` is added.
     std::optional<std::uint32_t> virtual_base;
+    std::uint32_t record = 0;  ///< DynamicCast: the class asked for
 };
 
 /// `lhs, rhs`: evaluates both, yields `rhs`.

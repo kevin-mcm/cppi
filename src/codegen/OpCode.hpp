@@ -42,6 +42,7 @@ enum class OpCode : std::uint8_t {
     PtrSub,       ///< [ptr n] -> [ptr - n * wide]
     PtrDiff,      ///< [p q] -> [(p - q) / wide]
     PtrOffset,    ///< [ptr] -> [ptr + (int32)operand]; wide = virtual base record + 1 (0: none)
+    DynamicCast,  ///< [ptr] -> [ptr to the part of record `operand` of the complete object, or 0]
     // Arithmetic (argc: 0 int, 1 long, 2 double, 3 pointer, 4 unsigned int, 5 unsigned long)
     Add,     ///< [a b] -> [a + b]
     Sub,     ///< [a b] -> [a - b]

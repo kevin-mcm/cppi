@@ -26,6 +26,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -70,6 +71,8 @@ private:
     void function(std::uint32_t id);
     /// Fills the type, record, function and variable tables of the output.
     void build_metadata();
+    /// Fills where each class has those that some `dynamic_cast` asks for.
+    void describe_casts();
 
     // Statements
     /// Generates one statement.
@@ -176,6 +179,7 @@ private:
     /// Evaluates foldable expressions.
     sema::ConstEvaluator evaluator_;
     mutable std::unordered_map<const sema::BExpr*, bool> shapes_;  ///< constant_shape(), this function
+    std::set<std::uint32_t> cast_targets_;                         ///< the classes that some `dynamic_cast` asks for
     /// Current operand-stack depth.
     long depth_ = 0;
 

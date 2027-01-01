@@ -653,6 +653,18 @@ constexpr std::string_view kSource = R"cpp(
     public:
         bad_optional_access() : exception("bad optional access") {}
     };
+    class bad_cast : public exception {
+    public:
+        bad_cast() : exception("std::bad_cast") {}
+    };
+    // `dynamic_cast<T&>(x)` is *__cast_result(dynamic_cast<T*>(&x)).
+    template <class T>
+    T* __cast_result(T* found) {
+        if (found == nullptr) {
+            throw bad_cast();
+        }
+        return found;
+    }
     class bad_function_call : public exception {
     public:
         bad_function_call() : exception("bad function call") {}
@@ -1598,6 +1610,9 @@ constexpr std::string_view kSource = R"cpp(
         explicit unique_ptr(T* p) : p_(p) {}
         unique_ptr(const unique_ptr<T>& other) = delete;
         unique_ptr(unique_ptr<T>&& other) : p_(other.p_) { other.p_ = 0; }
+        template <class U>
+            requires(__cppi_is_convertible<U*, T*>())
+        unique_ptr(unique_ptr<U>&& other) : p_(other.release()) {}
         ~unique_ptr() { delete p_; }
         unique_ptr<T>& operator=(const unique_ptr<T>& other) = delete;
         unique_ptr<T>& operator=(unique_ptr<T>&& other) {
@@ -1657,6 +1672,13 @@ constexpr std::string_view kSource = R"cpp(
                 __cppi_count_add(count_, 1);
             }
         }
+        template <class U>
+            requires(__cppi_is_convertible<U*, T*>())
+        shared_ptr(const shared_ptr<U>& other) : p_(other.p_), count_(other.count_) {
+            if (count_ != 0) {
+                __cppi_count_add(count_, 1);
+            }
+        }
         ~shared_ptr() { drop(); }
         shared_ptr<T>& operator=(const shared_ptr<T>& other) {
             if (this != &other) {
@@ -1687,6 +1709,8 @@ constexpr std::string_view kSource = R"cpp(
                 delete count_;
             }
         }
+        template <class U>
+        friend class shared_ptr;
         T* p_;
         int* count_;
     };

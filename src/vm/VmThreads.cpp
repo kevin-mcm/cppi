@@ -414,6 +414,11 @@ void Vm::track(const Instruction& ins) {
                 track(top(0), 1, false);
             }
             return;
+        case OpCode::DynamicCast:
+            if (top(0) != 0) {
+                track(top(0), 1, false);
+            }
+            return;
         case OpCode::CallVirtual: track(top(ins.argc - std::size_t{1}), 1, false); return;
         case OpCode::Call: {
             const auto& params = program_->functions[ins.operand].params;

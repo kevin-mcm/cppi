@@ -2513,17 +2513,17 @@ ast::Expr TreeConverter::convert_call(TSNode node) const {
             return unsupported_expr(node);
         }
         const auto spelling = text(fname);
-        if (call.scope.empty() && spelling == "static_cast") {
+        if (call.scope.empty() && (spelling == "static_cast" || spelling == "dynamic_cast")) {
             if (targs->size() != 1 || call.args.size() != 1) {
                 return unsupported_expr(node);
             }
             ast::CastExpr cast;
-            cast.kind = ast::CastKind::Static;
+            cast.kind = spelling == "static_cast" ? ast::CastKind::Static : ast::CastKind::Dynamic;
             cast.type = std::move(targs->front());
             cast.operand = std::make_unique<ast::Expr>(std::move(call.args.front()));
             return {range, std::move(cast)};
         }
-        if (spelling == "dynamic_cast" || spelling == "const_cast" || spelling == "reinterpret_cast") {
+        if (spelling == "const_cast" || spelling == "reinterpret_cast") {
             return unsupported_expr(node);
         }
         call.callee = std::string(spelling);

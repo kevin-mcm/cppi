@@ -458,6 +458,31 @@ void Vm::execute(const Instruction& ins) {
                  std::max<std::uint32_t>(1, ins.wide()));
             break;
         }
+        case OpCode::DynamicCast: {
+            const std::int64_t p = pop();
+            std::int64_t header = 0;
+            if (p != 0) {
+                if (const auto f = memory_.load(p, header); f != Memory::Fault::None) {
+                    fault(f == Memory::Fault::Uninitialized ? Memory::Fault::Dangling : f, p);
+                    return;
+                }
+            }
+            const auto complete = static_cast<std::uint32_t>(static_cast<std::uint64_t>(header) >> 32);
+            if (p == 0 || complete >= program_->records.size()) {
+                push(0);
+                break;
+            }
+            const RecordMeta& record = program_->records[complete];
+            const std::uint32_t full = PackedPointer::address(p) - static_cast<std::uint32_t>(header & 0xFFFFFFFF);
+            std::int64_t out = 0;
+            for (const auto& [target, offset] : record.casts) {
+                if (target == ins.operand) {
+                    out = PackedPointer::pack(full + offset, full, full + record.cells);
+                }
+            }
+            push(out);
+            break;
+        }
         case OpCode::PtrOffset: {
             const std::int64_t p = pop();
             if (p == 0) {

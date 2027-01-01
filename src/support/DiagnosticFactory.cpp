@@ -374,6 +374,10 @@ Diagnostic DiagnosticFactory::unused_result(SourceRange range, const std::string
     return make(DiagCode::UnusedResult, range, {{"function", function}}, Severity::Warning);
 }
 
+Diagnostic DiagnosticFactory::not_polymorphic(SourceRange range, const std::string& name) {
+    return make(DiagCode::NotPolymorphic, range, {{"class", name}});
+}
+
 Diagnostic DiagnosticFactory::deprecated_function(SourceRange range, const std::string& function,
                                                   const std::string& reason) {
     std::vector<DiagArg> args{{"function", function}};
