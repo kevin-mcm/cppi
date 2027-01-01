@@ -1,25 +1,29 @@
-# Release workflow: publishes a release when a version tag is pushed.
+# Release workflow: publishes a version when its pull request is merged.
 #
 # Author: kevin-mcm <kevincardenasmiranda9@gmail.com>
 # Date:   2026-10-08
 
 name: Release
 
-# Pushing a tag like v0.2.0 publishes a GitHub Release with the packages that
-# package.yml builds (Conan bundles for every target, cppi-run, SHA256SUMS),
-# and uploads the Conan package to the team's Conan remote if one is
-# configured. Games such as cppi-farm download the bundles from the release;
-# see docs/ci-cd.md.
+# When master gets a version (CMakeLists.txt) that is not published, this makes
+# its tag and a GitHub Release with the packages that package.yml builds (Conan
+# bundles for every target, cppi-run, the reference, SHA256SUMS), and uploads
+# the Conan package to the team's Conan remote if one is configured. Pushing
+# the tag by hand does the same. Games such as cppi-farm download the bundles
+# from the release; see docs/ci-cd.md.
 
 on:
   push:
+    branches: [master]
     tags: ["v*.*.*"]
 
 permissions:
   contents: read
 
+# One at a time, so that a merge and a tag of the same version do not both
+# publish it: the second one finds it published.
 concurrency:
-  group: release-${{ github.ref }}
+  group: release
 
 jobs:
   version:
@@ -27,24 +31,36 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.read.outputs.version }}
+      publish: ${{ steps.read.outputs.publish }}
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-python@v7
-        with:
-          python-version: "3.12"
       - id: read
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          python -m pip install "conan>=2.4,<3"
-          version=$(conan inspect . --format=json | python -c "import json,sys; print(json.load(sys.stdin)['version'])")
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [[ "v$version" != "$GITHUB_REF_NAME" ]]; then
+          version=$(sed -n 's/^ *VERSION \([0-9][0-9.]*\)$/\1/p' CMakeLists.txt | head -n1)
+          [[ -n "$version" ]] || { echo "::error::No VERSION in CMakeLists.txt"; exit 1; }
+          if [[ "$GITHUB_REF_TYPE" == tag && "v$version" != "$GITHUB_REF_NAME" ]]; then
             echo "::error::Tag $GITHUB_REF_NAME does not match project version $version (CMakeLists.txt)"
             exit 1
           fi
+          # A release without files is one that somebody made by hand: it still needs them.
+          export TAG="v$version"
+          published=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" \
+            --jq 'any(.[]; .tag_name == env.TAG and (.draft | not) and (.assets | length) > 0)')
+          if [[ "$published" == true ]]; then
+            echo "::notice::$TAG is already published: nothing to do."
+            publish=false
+          else
+            publish=true
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
 
   package:
     name: Package
     needs: version
+    if: needs.version.outputs.publish == 'true'
     uses: ./.github/workflows/package.yml
 
   github-release:
@@ -73,6 +89,9 @@ jobs:
           cat notes.md
       - uses: softprops/action-gh-release@v3
         with:
+          tag_name: v${{ needs.version.outputs.version }}
+          # A tag that does not exist yet is made on the commit of the packages.
+          target_commitish: ${{ github.sha }}
           files: dist/*
           body_path: notes.md
           generate_release_notes: true

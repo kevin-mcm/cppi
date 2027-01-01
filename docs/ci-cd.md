@@ -8,7 +8,7 @@
 | `benchmarks.yml` | push to `master`, every PR | Runs the benchmarks of `master` before the change and after it, in turns on the same runner. Fails, and comments on the PR, if anything gets more than 50% slower. On `master`, also stores the times in the `gh-pages` branch. |
 | `nightly.yml` | every night | 30 minutes of fuzzing with a persistent corpus. |
 | `package.yml` | called by `release.yml`, or by hand | Builds the Conan bundles for every target, the `cppi-run` binaries and the reference, and keeps them as workflow artifacts (see [Packages](#packages)). |
-| `release.yml` | on pushing a `vX.Y.Z` tag | Checks the version, runs `package.yml`, creates a GitHub Release with its files, and uploads the Conan package to the remote if one is configured. |
+| `release.yml` | push to `master`, or of a `vX.Y.Z` tag | If the version in `CMakeLists.txt` is not published: runs `package.yml`, creates the tag and a GitHub Release with its files, and uploads the Conan package to the remote if one is configured. |
 
 ### Platform matrix
 
@@ -46,14 +46,14 @@ Do not require the individual jobs of `ci.yml`. A pull request that only touches
 
 ## How to publish a release
 
-1. Update `VERSION` in `CMakeLists.txt` and add the entry to `CHANGELOG.md`.
-2. Merge into `master` with CI green.
-3. Create and push the tag:
-   ```bash
-   git tag v1.1.0
-   git push origin v1.1.0
-   ```
-4. `release.yml` does the rest. If the tag does not match the project version, it fails without publishing anything. The release text is the version's section of `CHANGELOG.md` followed by GitHub's generated notes; `0.x` versions are marked as pre-releases; 1.0.0 and later are not.
+1. In a pull request, update `VERSION` in `CMakeLists.txt` and add the entry to `CHANGELOG.md`.
+2. Merge it into `master` with CI green.
+
+`release.yml` does the rest: it finds a version that is not published, builds and tests its packages, and then `github-actions[bot]` creates the tag and the release. If a job fails, nothing is published; run it again from the Actions page. Merging anything else publishes nothing.
+
+Pushing the tag by hand (`git tag v1.1.0`, `git push origin v1.1.0`) also publishes, for example a fix of an older version that is not in `master`. If the tag does not match the project version, it fails without publishing anything.
+
+The release text is the version's section of `CHANGELOG.md` followed by GitHub's generated notes; `0.x` versions are marked as pre-releases; 1.0.0 and later are not.
 
 ## Packages
 

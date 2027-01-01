@@ -17,9 +17,9 @@ name: Package
 #   cppi-<version>-reference.tar.gz    the public API, as Doxygen's pages
 #   SHA256SUMS
 #
-# release.yml calls it for every vX.Y.Z tag and publishes the files in the
+# release.yml calls it for every new version and publishes the files in the
 # GitHub Release. Run it by hand (Actions → Package → Run workflow) to try a
-# branch in the game before tagging it; see docs/ci-cd.md.
+# branch in the game before publishing it; see docs/ci-cd.md.
 
 on:
   workflow_call:
