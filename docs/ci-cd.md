@@ -8,7 +8,6 @@
 | `benchmarks.yml` | push to `master`, every PR | Runs the benchmarks of `master` before the change and after it, in turns on the same runner. Fails, and comments on the PR, if anything gets more than 50% slower. On `master`, also stores the times in the `gh-pages` branch. |
 | `nightly.yml` | every night | 30 minutes of fuzzing with a persistent corpus. |
 | `package.yml` | called by `release.yml`, or by hand | Builds the Conan bundles for every target, the `cppi-run` binaries and the reference, and keeps them as workflow artifacts (see [Packages](#packages)). |
-| `reference.yml` | by hand | Adds the reference to a release that has none: the ones up to 1.0.1, older than this file in `package.yml`. |
 | `release.yml` | on pushing a `vX.Y.Z` tag | Checks the version, runs `package.yml`, creates a GitHub Release with its files, and uploads the Conan package to the remote if one is configured. |
 
 ### Platform matrix
@@ -90,6 +89,8 @@ tools/reference.sh dist   # dist/cppi-<version>-reference.tar.gz
 ```
 
 It fails if a comment or a document has a mistake, such as a parameter that does not exist or a link that leads nowhere.
+
+The releases up to 1.0.1 are older than this file, but the site has their reference too: the same script made it from the source tree of each one (`tools/reference.sh dist <tree>`).
 
 ### Using the packages from a game
 
