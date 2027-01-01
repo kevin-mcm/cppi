@@ -1,5 +1,5 @@
-# Package workflow: builds the Conan bundles and cppi-run binaries that
-# releases publish.
+# Package workflow: builds the Conan bundles, the cppi-run binaries and the
+# reference that releases publish.
 #
 # Author: kevin-mcm <kevincardenasmiranda9@gmail.com>
 # Date:   2026-10-09
@@ -14,6 +14,7 @@ name: Package
 #                                      of tree-sitter (`conan cache restore`)
 #   cppi-<version>-conan-all.tgz       every target in one bundle
 #   cppi-run-<version>-<target>.tar.gz the console tool
+#   cppi-<version>-reference.tar.gz    the public API, as Doxygen's pages
 #   SHA256SUMS
 #
 # release.yml calls it for every vX.Y.Z tag and publishes the files in the
@@ -141,10 +142,26 @@ jobs:
           if-no-files-found: error
 
   # ---------------------------------------------------------------------------
+  reference:
+    name: Reference
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+      - name: Make the reference
+        run: tools/reference.sh dist
+      - uses: actions/upload-artifact@v7
+        with:
+          name: reference
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  # ---------------------------------------------------------------------------
   # Every Conan target in one bundle, and the checksums of every file.
   bundle:
     name: Bundle
-    needs: [version, conan, cli]
+    needs: [version, conan, cli, reference]
     runs-on: ubuntu-24.04
     defaults:
       run:

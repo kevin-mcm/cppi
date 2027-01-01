@@ -1,5 +1,6 @@
 # Doxygen configuration for cppi's API documentation.
-# Run `doxygen` from the repository root; HTML goes to build/doxygen/html.
+# Run `mkdir -p build && doxygen` from the repository root; HTML goes to
+# build/doxygen/html. tools/reference.sh starts from it for the public API.
 #
 # Author: kevin-mcm <kevincardenasmiranda9@gmail.com>
 # Date:   2026-10-08

@@ -1,0 +1,42 @@
+# Reference workflow: adds the reference of the public API to a release that
+# has none.
+#
+# Author: kevin-mcm
+# Date:   2026-12-31
+
+name: Reference
+
+# The releases that package.yml builds come with their reference. The ones up
+# to 1.0.1 are older than that: run this by hand for each of them (Actions →
+# Reference → Run workflow); see docs/ci-cd.md.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag of the release, such as v1.0.0
+        required: true
+
+permissions:
+  contents: write  # add the file to the release
+
+jobs:
+  reference:
+    name: Reference of ${{ inputs.tag }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: The version of that release
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag }}
+          path: build/version
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+      - name: Make the reference
+        run: tools/reference.sh dist build/version
+      - name: Add it to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: gh release upload "$TAG" dist/*.tar.gz
