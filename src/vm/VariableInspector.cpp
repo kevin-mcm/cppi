@@ -91,7 +91,8 @@ Variable VariableInspector::render(std::string name, std::uint32_t address, std:
             if (depth >= kMaxDepth) {
                 break;
             }
-            v.children.push_back(render(f.name, address + f.offset, f.type, depth + 1));
+            v.children.push_back(f.reference ? render_referred(f, address + f.offset, depth + 1)
+                                             : render(f.name, address + f.offset, f.type, depth + 1));
             simple = simple && v.children.back().children.empty();
             summary += (summary.empty() ? "" : ", ") + f.name + "=" + v.children.back().value;
         }
@@ -104,6 +105,20 @@ Variable VariableInspector::render(std::string name, std::uint32_t address, std:
         return v;
     }
     v.value = scalar_text(t, memory_.value(address));
+    return v;
+}
+
+Variable VariableInspector::render_referred(const TypeMeta::Field& field, std::uint32_t address, int depth) const {
+    const TypeMeta& t = program_.types[field.type];
+    const std::uint32_t cells = std::max<std::uint32_t>(1, t.cells);
+    if (memory_.initialized(address) && memory_.check(memory_.value(address), cells) == Memory::Fault::None) {
+        return render(field.name, PackedPointer::address(memory_.value(address)), field.type, depth);
+    }
+    Variable v;
+    v.name = field.name;
+    v.type = t.name;
+    v.initialized = memory_.initialized(address);
+    v.value = v.initialized ? "dangling reference" : "?";
     return v;
 }
 
@@ -176,6 +191,9 @@ std::optional<std::string> VariableInspector::path_in(std::uint32_t address, std
     }
     if (t.kind == ValueKind::Record && !t.library) {
         for (const auto& f : t.fields) {
+            if (f.reference) {
+                continue;  // what it refers to has its own name
+            }
             if (auto p = path_in(address, start + f.offset, f.type, name + "." + f.name)) {
                 return p;
             }

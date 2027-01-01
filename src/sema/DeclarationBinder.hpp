@@ -43,6 +43,9 @@ public:
     void bind_variables(const ast::DeclStmt& decl, SourceRange range, std::vector<BStmt>*& out);
     /// The variable of a range-based for, initialized from `element`.
     bool bind_loop_variable(const ast::DeclStmt& decl, BExprPtr element, SourceRange range, std::vector<BStmt>*& out);
+    /// An object that the program does not name, with the `value`: where a range starts or ends.
+    /// Returns its name, which only the compiler can write and debuggers do not show.
+    std::optional<std::string> declare_hidden(BExprPtr value, SourceRange range, std::vector<BStmt>*& out);
 
     /// Declares or defines a function (or adds an overload).
     void bind_function(const ast::FunctionDecl& decl, SourceRange range);

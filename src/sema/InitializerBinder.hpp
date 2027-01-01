@@ -69,6 +69,12 @@ public:
 
     /// Binds a reference variable: stores the address of the referent in `slot`.
     bool bind_reference(BExprPtr slot, TypeRef reference_type, const ast::Expr& init, std::vector<BStmt>& out);
+    /// Makes the member `field` of the object being built, a reference, refer to what `init` gives.
+    /// Null if the program does not say: an error.
+    bool bind_reference_member(BExprPtr slot, const FieldInfo& field, const ast::Expr* init, SourceRange range,
+                               std::vector<BStmt>& out);
+    /// The same with a value that is bound already.
+    bool bind_reference_to(BExprPtr slot, TypeRef reference_type, BExprPtr value, std::vector<BStmt>& out);
 
     /// Destroys the object `target`, running destructors (members and bases
     /// are destroyed by the destructor itself).
@@ -99,6 +105,9 @@ public:
     /// Destroys `record`'s members and bases, in reverse order (end of a destructor).
     void destroy_members(std::uint32_t record, std::vector<BStmt>& out);
 
+    /// True for a class that a list gives its bases and fields to, without a constructor.
+    [[nodiscard]] bool is_aggregate(TypeRef type) const;
+
 private:
     /// What an implicit member does with each member of the class.
     struct Transfer {
@@ -119,8 +128,6 @@ private:
     /// fields that it names. `first`: the first value, if it is bound already.
     bool initialize_members(const BExpr& target, TypeRef type, const ast::InitList& list, SourceRange range,
                             std::vector<BStmt>& out, BExprPtr first);
-    /// True for a class that a list gives its bases and fields to, without a constructor.
-    [[nodiscard]] bool is_aggregate(TypeRef type) const;
     /// `type` is std::initializer_list<element_type>: the elements go into a
     /// temporary array and `target` points at it.
     bool initialize_initializer_list(BExprPtr target, TypeRef type, TypeRef element_type, const ast::InitList& list,

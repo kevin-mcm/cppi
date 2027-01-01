@@ -93,6 +93,8 @@ struct TypeMeta {
         std::uint32_t offset = 0;
         /// Index in ProgramData::types.
         std::uint32_t type = 0;
+        /// A reference: the cell holds the address of an object of that type.
+        bool reference = false;
     };
     std::vector<Field> fields;  ///< records: every field, bases flattened
     bool library = false;       ///< records: of the standard library, whose fields the player does not know

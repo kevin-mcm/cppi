@@ -278,6 +278,9 @@ void PackExpander::visit(ast::Expr& expr) {
                        visit(n.type);
                        visit(n.array_size);
                        visit(n.args);
+                       if (n.list) {
+                           visit(n.list->elements);
+                       }
                    },
                    [&](ast::DeleteExpr& d) { visit(d.operand); }, [&](ast::LambdaExpr& l) { visit(l); },
                    [&](ast::RequiresExpr& r) { visit(r); },

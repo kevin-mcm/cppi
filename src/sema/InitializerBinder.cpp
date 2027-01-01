@@ -562,7 +562,9 @@ bool InitializerBinder::initialize_members(const BExpr& target, TypeRef type, co
         const FieldInfo& field = fields[i];
         auto slot = field_of(target, field);
         bool ok = true;
-        if (given[i] != nullptr) {
+        if (field.reference && (given[i] != nullptr || field.default_init == nullptr)) {
+            ok = bind_reference_member(std::move(slot), field, given[i], range, out);
+        } else if (given[i] != nullptr) {
             ok = initialize_with(std::move(slot), field.type, *given[i]);
         } else if (field.default_init != nullptr) {
             ok = initialize_default(std::move(slot), target, field, out);
@@ -796,6 +798,8 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
             if (!initialize_default(std::move(slot), *target, field, out)) {
                 return false;
             }
+        } else if (field.reference) {
+            return bind_reference_member(std::move(slot), field, nullptr, range, out);
         } else if (types.is_record(field.type) || types.is_array(field.type)) {
             if (!default_initialize(std::move(slot), field.type, false, range, out)) {
                 return false;
@@ -808,17 +812,36 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
 bool InitializerBinder::initialize_default(BExprPtr slot, const BExpr& object, const FieldInfo& field,
                                            std::vector<BStmt>& out) {
     const DefaultMemberInit inside(ctx_, ctx_.types.info(object.type).decl, field, object);
+    if (field.reference) {
+        return bind_reference_member(std::move(slot), field, field.default_init->init.get(), field.range, out);
+    }
     return initialize(std::move(slot), field.type, *field.default_init, false, out);
+}
+
+bool InitializerBinder::bind_reference_member(BExprPtr slot, const FieldInfo& field, const ast::Expr* init,
+                                              SourceRange range, std::vector<BStmt>& out) {
+    if (init != nullptr) {
+        if (const auto* const list = std::get_if<ast::InitList>(&init->node)) {  // `{x}`
+            init = list->elements.size() == 1 ? &list->elements.front() : nullptr;
+        }
+    }
+    if (init == nullptr) {
+        ctx_.report(DiagnosticFactory::uninitialized_const(range, field.name));
+        return false;
+    }
+    return bind_reference(std::move(slot), *field.reference, *init, out);
 }
 
 bool InitializerBinder::bind_reference(BExprPtr slot, TypeRef reference_type, const ast::Expr& init,
                                        std::vector<BStmt>& out) {
+    auto value = ctx_.expressions->bind(init);
+    return value && bind_reference_to(std::move(slot), reference_type, std::move(value), out);
+}
+
+bool InitializerBinder::bind_reference_to(BExprPtr slot, TypeRef reference_type, BExprPtr value,
+                                          std::vector<BStmt>& out) {
     TypeTable& types = ctx_.types;
     const TypeInfo ref = types.info(reference_type);
-    auto value = ctx_.expressions->bind(init);
-    if (!value) {
-        return false;
-    }
     const SourceRange range = value->range;
     if (ctx_.overloads->reference_operator(value->type, reference_type) || types.is_record(ref.target)) {
         value = ctx_.expressions->convert_object(std::move(value), ref.target);
@@ -1036,7 +1059,18 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
                 ok = false;
                 continue;
             }
-            if (types.is_record(field.type)) {
+            if (field.reference) {
+                if (args->size() != 1) {
+                    ok = bind_reference_member(std::move(slot), field, nullptr, init->range, out);
+                } else if (!args->front()->lvalue ||
+                           (args->front()->expiring && types.info(*field.reference).count != 1)) {
+                    // [class.base.init]: the temporary would end before the object.
+                    ctx_.report(DiagnosticFactory::reference_needs_lvalue(init->range, types.name(*field.reference)));
+                    ok = false;
+                } else {
+                    ok = bind_reference_to(std::move(slot), *field.reference, std::move(args->front()), out) && ok;
+                }
+            } else if (types.is_record(field.type)) {
                 ok = construct(std::move(slot), field.type, std::move(*args), init->range, out) && ok;
             } else if (args->size() == 1) {
                 ok = initialize_from(std::move(slot), field.type, std::move(args->front()), out) && ok;
@@ -1049,6 +1083,8 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
             }
         } else if (field.default_init != nullptr) {
             ok = initialize_default(std::move(slot), *self, field, out) && ok;
+        } else if (field.reference) {
+            ok = bind_reference_member(std::move(slot), field, nullptr, range, out);
         } else if (types.is_record(field.type) || types.is_array(field.type)) {
             ok = default_initialize(std::move(slot), field.type, false, range, out) && ok;
         }

@@ -1601,7 +1601,7 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         if (!type) {
             return nullptr;
         }
-        return ctx_.expressions->construct_temporary(*type, std::move(args), range);
+        return ctx_.expressions->construct_temporary(*type, std::move(args), range, true);
     }
     // `f<int>(x)` names only the templates of `f`, also when ordinary functions share the name.
     const bool has_templates =

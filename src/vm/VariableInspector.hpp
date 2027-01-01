@@ -55,6 +55,8 @@ private:
     /// The variable `name` of type `type` at `address`, with its elements or
     /// fields down to a nesting limit (`depth` is the current level).
     [[nodiscard]] Variable render(std::string name, std::uint32_t address, std::uint32_t type, int depth) const;
+    /// The object that the member `field`, a reference kept at `address`, refers to.
+    [[nodiscard]] Variable render_referred(const TypeMeta::Field& field, std::uint32_t address, int depth) const;
     /// std::vector and std::string as their contents, like a debugger's pretty
     /// printers; false if `t` is not one of them.
     [[nodiscard]] bool render_container(Variable& v, const TypeMeta& t, std::uint32_t address, int depth) const;

@@ -92,6 +92,9 @@ private:
     /// Range-based `for` over a class, through its begin() and end().
     void bind_range_for_class(const ast::RangeForStmt& s, BExprPtr container, SourceRange range,
                               std::vector<BStmt>& out);
+    /// The same when they give objects with `!=`, `++` and `*`. `outer` has what goes before the loop.
+    void bind_range_for_iterators(const ast::RangeForStmt& s, BExprPtr begin, BExprPtr end, SourceRange range,
+                                  BBlock outer, std::vector<BStmt>& out);
     /// `return`.
     void bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// The first `return` of a lambda without `-> T` or an `auto` function: it decides the type.

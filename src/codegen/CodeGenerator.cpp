@@ -172,7 +172,8 @@ void CodeGenerator::build_metadata() {
                         }
                     }
                     for (const FieldInfo& f : r.fields) {
-                        m.fields.push_back(TypeMeta::Field{f.name, base + f.offset, f.type});
+                        const TypeRef type = f.reference ? types_.info(*f.reference).target : f.type;
+                        m.fields.push_back(TypeMeta::Field{f.name, base + f.offset, type, f.reference.has_value()});
                     }
                 };
                 m.library = types_.record(t).library;

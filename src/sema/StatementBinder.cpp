@@ -738,9 +738,13 @@ void StatementBinder::bind_range_for_class(const ast::RangeForStmt& s, BExprPtr 
         e->is_const = is_const;
         return e;
     };
-    auto begin = ctx_.expressions->call_method(object(), "begin", {}, range);
-    auto end = ctx_.expressions->call_method(object(), "end", {}, range);
+    auto begin = ctx_.expressions->range_limit(object(), "begin", s.range_expr->range);
+    auto end = ctx_.expressions->range_limit(object(), "end", s.range_expr->range);
     if (!begin || !end) {
+        return;
+    }
+    if (types.is_record(begin->type)) {
+        bind_range_for_iterators(s, std::move(begin), std::move(end), range, std::move(outer), out);
         return;
     }
     begin = ctx_.expressions->to_rvalue(std::move(begin));
@@ -801,6 +805,66 @@ void StatementBinder::bind_range_for_class(const ast::RangeForStmt& s, BExprPtr 
     out.push_back(wrap(range, std::move(outer)));
 }
 
+void StatementBinder::bind_range_for_iterators(const ast::RangeForStmt& s, BExprPtr begin, BExprPtr end,
+                                               SourceRange range, BBlock outer, std::vector<BStmt>& out) {
+    // for (auto b = c.begin(), e = c.end(); b != e; ++b) { T x = *b; body }, with the operators of the iterators
+    std::vector<BStmt>* outer_out = &outer.statements;
+    ctx_.symbols.push(Scope::Kind::Block, range.end);
+    const auto first = ctx_.declarations->declare_hidden(std::move(begin), range, outer_out);
+    const auto last = first ? ctx_.declarations->declare_hidden(std::move(end), range, outer_out) : std::nullopt;
+    if (!last) {
+        ctx_.symbols.pop();
+        return;
+    }
+    const SourceRange where = s.range_expr->range;
+    const auto named = [&](const std::string& name) {
+        return std::make_unique<ast::Expr>(ast::Expr{where, ast::Identifier{name}});
+    };
+    BLoop loop;
+    loop.kind = LoopKind::For;
+    std::size_t mark = ctx_.fn->temporaries.size();
+    auto condition = ctx_.expressions->bind_condition(
+        ast::Expr{where, ast::BinaryExpr{ast::BinaryOp::Ne, named(*first), named(*last)}});
+    loop.condition_cleanup = release_temporaries(mark);
+    mark = ctx_.fn->temporaries.size();
+    auto update = condition ? ctx_.expressions->bind(ast::Expr{where, ast::IncDecExpr{true, true, named(*first)}},
+                                                     ExpressionBinder::Use::Statement)
+                            : nullptr;
+    loop.update_cleanup = release_temporaries(mark);
+    mark = ctx_.fn->temporaries.size();
+    auto element =
+        update ? ctx_.expressions->bind(ast::Expr{where, ast::UnaryExpr{ast::UnaryOp::Deref, named(*first)}}) : nullptr;
+    if (!element) {
+        ctx_.symbols.pop();
+        return;
+    }
+    loop.condition = std::move(*condition);
+    loop.update = std::move(*update);
+    BBlock body;
+    std::vector<BStmt>* body_out = &body.statements;
+    ctx_.symbols.push(Scope::Kind::Block, range.end);
+    const bool declared = ctx_.declarations->bind_loop_variable(s.variable, std::move(element), range, body_out);
+    BBlock rest;  // what `*b` created lives as long as the variable, which can refer to it
+    rest.cleanup = release_temporaries(mark);
+    if (declared && s.body) {
+        std::vector<BStmt>* rest_out = &rest.statements;
+        ++ctx_.fn->loop_depth;
+        ++ctx_.fn->breakable_depth;
+        bind(*s.body, rest_out);
+        --ctx_.fn->loop_depth;
+        --ctx_.fn->breakable_depth;
+    }
+    body_out->push_back(wrap(range, std::move(rest)));
+    ctx_.symbols.pop();
+    ctx_.symbols.pop();
+    if (!declared) {
+        return;
+    }
+    loop.body = std::make_unique<BStmt>(wrap(range, std::move(body)));
+    outer_out->push_back(wrap(range, std::move(loop)));
+    out.push_back(wrap(range, std::move(outer)));
+}
+
 void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out) {
     FunctionContext& fn = *ctx_.fn;
     fn.deduce_return = false;
@@ -819,6 +883,21 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
         }
         bind_return(s, range, out);
         return;
+    }
+    if (s.value && (std::holds_alternative<ast::CallExpr>(s.value->node) ||
+                    std::holds_alternative<ast::CastExpr>(s.value->node))) {
+        // `return Cow(3);`: once it is known that it is a Cow, it is created where the caller wants it.
+        const auto made = ctx_.expressions->bind_unevaluated(*s.value);
+        if (!made) {
+            return;
+        }
+        if (ctx_.types.is_record(made->type) && (!made->lvalue || made->expiring)) {
+            fn.return_type = made->type;
+            ctx_.functions[fn.function].return_type = made->type;
+            fn.result_slot = fn.frame.allocate(1);  // define_body() makes it a parameter
+            bind_return(s, range, out);
+            return;
+        }
     }
     BExprPtr value;
     if (s.value) {
@@ -972,7 +1051,13 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
             if (ctx_.initializers->initialize_list(result_object(range), ret, *list, s.value->range, out)) {
                 finish(nullptr);
             }
-        } else if (auto value = ctx_.expressions->bind(*s.value)) {
+        } else if (bool in_place = false; auto value = ctx_.expressions->bind_result(
+                                              *s.value, ret, [&] { return result_object(range); }, in_place)) {
+            if (in_place) {
+                add_expression(std::move(value), range, out);
+                finish(nullptr);
+                return;
+            }
             if (fn.deduced && value->type != ret) {
                 ctx_.report(DiagnosticFactory::return_type_mismatch(s.value->range, info.display, types.name(ret),
                                                                     types.name(value->type)));

@@ -377,9 +377,10 @@ struct ThisExpr {};
 struct NewExpr {
     /// The type allocated.
     TypeDesc type;
-    ExprPtr array_size;       ///< `new int[n]`
-    std::vector<Expr> args;   ///< `new Point(1, 2)`
-    bool has_parens = false;  ///< `new int()` value-initializes
+    ExprPtr array_size;            ///< `new int[n]`
+    std::vector<Expr> args;        ///< `new Point(1, 2)`
+    std::optional<InitList> list;  ///< `new Point{1, 2}`
+    bool has_parens = false;       ///< `new int()` and `new int{}` value-initialize
 };
 
 /// Forward declaration (see Stmt.hpp).

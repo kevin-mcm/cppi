@@ -288,6 +288,18 @@ BExprPtr ExpressionBinder::as_argument(BExprPtr arg, TypeRef param) {
     return convert_to(to_rvalue(std::move(arg)), param);
 }
 
+BExprPtr ExpressionBinder::referred(BExprPtr pointer) {
+    const TypeInfo info = ctx_.types.info(pointer->type);
+    const SourceRange range = pointer->range;
+    const TypeRef type = pointer->type;
+    BDeref deref;
+    deref.cells = ctx_.types.cells(info.target);
+    deref.pointer = make(type, false, range, BLoad{std::move(pointer)});
+    auto object = make(info.target, true, range, std::move(deref));
+    object->is_const = info.target_const;
+    return object;
+}
+
 BExprPtr ExpressionBinder::materialize(BExprPtr value) {
     const TypeRef type = value->type;
     const SourceRange range = value->range;
@@ -610,23 +622,26 @@ BExprPtr ExpressionBinder::make_call(const Callee& callee, std::vector<BExprPtr>
 
 BExprPtr ExpressionBinder::bind_node(const ast::Expr& e, Use use) {
     const SourceRange range = e.range;
-    return std::visit(detail::Overloaded{
-                          [&](const ast::CallExpr& c) { return call(c, range); },
-                          [&](const ast::UnaryExpr& u) { return unary(u, range); },
-                          [&](const ast::BinaryExpr& b) { return binary(b, range); },
-                          [&](const ast::AssignExpr& a) { return assign(a, range); },
-                          [&](const ast::IncDecExpr& i) { return inc_dec(i, range); },
-                          [&](const ast::ConditionalExpr& c) { return conditional(c, range); },
-                          [&](const ast::SubscriptExpr& s) { return subscript(s, range); },
-                          [&](const ast::MemberExpr& m) { return member(m, range); },
-                          [&](const ast::CastExpr& c) { return cast(c, range); },
-                          [&](const ast::NewExpr& n) { return new_expr(n, range); },
-                          [&](const ast::DeleteExpr& d) { return delete_expr(d, range); },
-                          [&](const ast::LambdaExpr& l) { return lambda(l, range); },
-                          [&](const ast::RequiresExpr& r) { return requires_expr(r, range); },
-                          [&](const auto&) { return bind_leaf(e, use); },
-                      },
-                      e.node);
+    const ast::Expr* const outer = std::exchange(current_, &e);
+    auto bound = std::visit(detail::Overloaded{
+                                [&](const ast::CallExpr& c) { return call(c, range); },
+                                [&](const ast::UnaryExpr& u) { return unary(u, range); },
+                                [&](const ast::BinaryExpr& b) { return binary(b, range); },
+                                [&](const ast::AssignExpr& a) { return assign(a, range); },
+                                [&](const ast::IncDecExpr& i) { return inc_dec(i, range); },
+                                [&](const ast::ConditionalExpr& c) { return conditional(c, range); },
+                                [&](const ast::SubscriptExpr& s) { return subscript(s, range); },
+                                [&](const ast::MemberExpr& m) { return member(m, range); },
+                                [&](const ast::CastExpr& c) { return cast(c, range); },
+                                [&](const ast::NewExpr& n) { return new_expr(n, range); },
+                                [&](const ast::DeleteExpr& d) { return delete_expr(d, range); },
+                                [&](const ast::LambdaExpr& l) { return lambda(l, range); },
+                                [&](const ast::RequiresExpr& r) { return requires_expr(r, range); },
+                                [&](const auto&) { return bind_leaf(e, use); },
+                            },
+                            e.node);
+    current_ = outer;
+    return bound;
 }
 
 BExprPtr ExpressionBinder::bind_leaf(const ast::Expr& e, Use use) {
@@ -1124,7 +1139,7 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
                 return nullptr;
             }
             if (types.is_record(type)) {
-                return construct_temporary(type, std::move(*args), range);
+                return construct_temporary(type, std::move(*args), range, true);
             }
             if (args->empty() && types.is_scalar(type)) {
                 return constant(type, 0, range);  // `T()` value-initializes: zero
@@ -1252,7 +1267,8 @@ BExprPtr ExpressionBinder::method_call(const ast::CallExpr& c, const ast::Member
         return nullptr;
     }
     if (m.kind == MemberResult::Kind::Field) {
-        if (types.is_function_pointer(m.field->type)) {  // `obj.f(3)` calls through the member
+        const TypeRef held = m.field->reference ? types.info(*m.field->reference).target : m.field->type;
+        if (types.is_function_pointer(held)) {  // `obj.f(3)` calls through the member
             auto field = member(callee, callee.member_range);
             std::vector<BExprPtr> args;
             for (const auto& a : c.args) {
@@ -1268,7 +1284,7 @@ BExprPtr ExpressionBinder::method_call(const ast::CallExpr& c, const ast::Member
             return indirect_call(to_rvalue(std::move(field)), std::move(args), range);
         }
         // A data member that is a function object: `obj.comp(a, b)` calls obj.comp.operator().
-        if (!types.is_record(m.field->type) || !is_function_object(types.info(m.field->type).decl)) {
+        if (!types.is_record(held) || !is_function_object(types.info(held).decl)) {
             ctx_.report(DiagnosticFactory::not_callable(callee.member_range, callee.member));
             return nullptr;
         }
@@ -1295,6 +1311,21 @@ BExprPtr ExpressionBinder::method_call(const ast::CallExpr& c, const ast::Member
         args.push_back(std::move(bound));
     }
     return call_candidates(callee.member, {}, std::move(args), range, callee.member_range, std::move(object), true);
+}
+
+BExprPtr ExpressionBinder::range_limit(BExprPtr object, const std::string& name, SourceRange range) {
+    const std::uint32_t record = ctx_.types.info(object->type).decl;
+    if (members_.find(record, name).kind == MemberResult::Kind::None &&
+        !ctx_.templates->has_member_template(record, name)) {
+        std::vector<Callee> found;
+        add_associated(name, {object.get()}, range, found);
+        if (!found.empty()) {
+            std::vector<BExprPtr> args;
+            args.push_back(std::move(object));
+            return call_candidates(name, found, std::move(args), range, range, nullptr, false);
+        }
+    }
+    return call_method(std::move(object), name, {}, range);
 }
 
 BExprPtr ExpressionBinder::call_candidates(const std::string& name, const std::vector<Callee>& free_candidates,
@@ -1459,6 +1490,36 @@ BExprPtr ExpressionBinder::heap_copy(BNew node, BExprPtr source, TypeRef type, b
     return make(pointer_type, false, range, BComma{std::move(both), make(pointer_type, false, range, BLoad{cell()})});
 }
 
+BExprPtr ExpressionBinder::new_from_list(BNew node, const ast::InitList& list, TypeRef type, bool is_const,
+                                         SourceRange range) {
+    // (p = new T, *p gets its values, p) with a frame cell for p.
+    TypeTable& types = ctx_.types;
+    const TypeRef pointer_type = types.pointer_to(type);
+    BVar slot;
+    slot.offset = ctx_.allocate_local(1);
+    const auto pointer = [&] { return make(pointer_type, false, range, BLoad{make(pointer_type, true, range, slot)}); };
+    BAssign store;
+    store.kind = ScalarKind::Pointer;
+    store.target = make(pointer_type, true, range, slot);
+    store.value = make(pointer_type, false, range, std::move(node));
+    BDeref object;
+    object.cells = types.cells(type);
+    object.pointer = pointer();
+    BTemp fill;
+    fill.offset = ctx_.allocate_local(1);
+    if (!ctx_.initializers->initialize_list(make(type, true, range, std::move(object)), type, list, range,
+                                            fill.init_stmts)) {
+        return nullptr;
+    }
+    auto both =
+        make(type, true, range,
+             BComma{make(pointer_type, true, range, std::move(store)), make(type, true, range, std::move(fill))});
+    auto given = pointer();
+    given->type = types.pointer_to(type, is_const);
+    const TypeRef result = given->type;
+    return make(result, false, range, BComma{std::move(both), std::move(given)});
+}
+
 BExprPtr ExpressionBinder::requires_expr(const ast::RequiresExpr& r, SourceRange range) {
     // True if every requirement would compile; nothing inside is reported or run.
     if (!ctx_.features.allow(Feature::Concepts, range)) {
@@ -1598,21 +1659,21 @@ BExprPtr ExpressionBinder::call_function_object(BExprPtr object, std::vector<BEx
     return call_candidates("operator()", {}, std::move(args), range, callee_range, std::move(object), true, instances);
 }
 
-BExprPtr ExpressionBinder::construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range) {
-    const TypeTable& types = ctx_.types;
+BExprPtr ExpressionBinder::create_object(TypeRef type, SourceRange range, bool named,
+                                         const std::function<bool(BExprPtr target, std::vector<BStmt>& out)>& build) {
+    const bool in_place = named && place_.expr != nullptr && place_.expr == current_ && place_.type == type;
     BTemp temp;
-    temp.cells = types.cells(type);
+    temp.cells = in_place ? 1 : std::max<std::uint32_t>(1, ctx_.types.cells(type));
     temp.offset = ctx_.allocate_local(temp.cells);
     BVar slot;
     slot.offset = temp.offset;
     slot.cells = temp.cells;
-    auto target = make(type, true, range, slot);
-    std::vector<BStmt> init;
-    if (!ctx_.initializers->construct(std::move(target), type, std::move(args), range, init)) {
+    if (!build(in_place ? (*place_.target)() : make(type, true, range, slot), temp.init_stmts)) {
         return nullptr;
     }
-    temp.init_stmts = std::move(init);
-    if (ctx_.initializers->needs_destruction(type)) {
+    if (in_place) {
+        place_.used = true;
+    } else if (ctx_.initializers->needs_destruction(type)) {
         ctx_.fn->temporaries.push_back(FunctionContext::Temporary{temp.offset, type});
     }
     auto e = make(type, true, range, std::move(temp));
@@ -1620,26 +1681,36 @@ BExprPtr ExpressionBinder::construct_temporary(TypeRef type, std::vector<BExprPt
     return e;
 }
 
-BExprPtr ExpressionBinder::list_temporary(TypeRef type, const ast::InitList& list, SourceRange range) {
-    const TypeTable& types = ctx_.types;
-    BTemp temp;
-    temp.cells = std::max<std::uint32_t>(1, types.cells(type));
-    temp.offset = ctx_.allocate_local(temp.cells);
-    BVar slot;
-    slot.offset = temp.offset;
-    slot.cells = temp.cells;
-    auto target = make(type, true, range, slot);
-    std::vector<BStmt> init;
-    if (!ctx_.initializers->initialize_list(std::move(target), type, list, range, init)) {
-        return nullptr;
+BExprPtr ExpressionBinder::bind_result(const ast::Expr& expr, TypeRef type, const std::function<BExprPtr()>& result,
+                                       bool& in_place) {
+    const Place outer = std::exchange(place_, Place{&expr, type, &result, false});
+    auto value = bind(expr);
+    in_place = std::exchange(place_, outer).used;
+    if (!value || in_place || value->type != type) {
+        return value;
     }
-    temp.init_stmts = std::move(init);
-    if (ctx_.initializers->needs_destruction(type)) {
-        ctx_.fn->temporaries.push_back(FunctionContext::Temporary{temp.offset, type});
+    if (auto* const call = std::get_if<BCall>(&value->node); call != nullptr && call->result_temp) {
+        // The function called writes its result where this one has to.
+        std::erase_if(ctx_.fn->temporaries,
+                      [&](const FunctionContext::Temporary& t) { return t.offset == *call->result_temp; });
+        call->result_temp.reset();
+        call->result_target = result();
+        in_place = true;
     }
-    auto e = make(type, true, range, std::move(temp));
-    e->expiring = true;
-    return e;
+    return value;
+}
+
+BExprPtr ExpressionBinder::construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range,
+                                               bool named) {
+    return create_object(type, range, named, [&](BExprPtr target, std::vector<BStmt>& out) {
+        return ctx_.initializers->construct(std::move(target), type, std::move(args), range, out);
+    });
+}
+
+BExprPtr ExpressionBinder::list_temporary(TypeRef type, const ast::InitList& list, SourceRange range, bool named) {
+    return create_object(type, range, named, [&](BExprPtr target, std::vector<BStmt>& out) {
+        return ctx_.initializers->initialize_list(std::move(target), type, list, range, out);
+    });
 }
 
 // =============================================================================
@@ -2561,14 +2632,7 @@ BExprPtr ExpressionBinder::member_of(BExprPtr object, const std::string& name, S
     auto e = make(m.field->type, true, range, std::move(mem));
     e->is_const = is_const;
     if (m.field->deref) {
-        // A lambda's by-reference capture: the member points to the variable.
-        const TypeInfo pointer = types.info(m.field->type);
-        auto loaded = make(m.field->type, false, range, BLoad{std::move(e)});
-        BDeref deref;
-        deref.cells = types.cells(pointer.target);
-        deref.pointer = std::move(loaded);
-        auto target = make(pointer.target, true, range, std::move(deref));
-        target->is_const = pointer.target_const;
+        auto target = referred(std::move(e));
         return target;
     }
     return e;
@@ -2614,7 +2678,7 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
             return nullptr;
         }
         if (!types.is_scalar(target->type)) {
-            return list_temporary(target->type, *braces, range);
+            return list_temporary(target->type, *braces, range, true);
         }
         if (braces->elements.size() > 1) {
             ctx_.report(DiagnosticFactory::too_many_initializers(range, 1, braces->elements.size()));
@@ -2668,7 +2732,7 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
         }
         std::vector<BExprPtr> args;
         args.push_back(std::move(operand));
-        return construct_temporary(target->type, std::move(args), range);
+        return construct_temporary(target->type, std::move(args), range, true);
     }
     if (types.is_record(operand->type) && !types.is_record(target->type)) {
         if (auto op = ctx_.overloads->conversion_operator(operand->type, target->type, true)) {
@@ -2901,13 +2965,14 @@ BExprPtr ExpressionBinder::new_expr(const ast::NewExpr& n, SourceRange range) {
     const TypeRef type = resolved->type;
     BNew node;
     node.elem_cells = std::max<std::uint32_t>(1, types.cells(type));
+    const std::vector<ast::Expr>& values = n.list ? n.list->elements : n.args;
     if (n.array_size) {
         node.count = bind_converted(*n.array_size, TypeTable::kLong);
         if (!node.count) {
             return nullptr;
         }
         node.zero = n.has_parens;
-        if (!n.args.empty()) {
+        if (!values.empty()) {
             ctx_.report(DiagnosticFactory::unsupported_syntax(range, "array new with initializers"));
             return nullptr;
         }
@@ -2919,8 +2984,12 @@ BExprPtr ExpressionBinder::new_expr(const ast::NewExpr& n, SourceRange range) {
             ctx_.report(DiagnosticFactory::abstract_class(range, info.name, std::nullopt));
             return nullptr;
         }
+        if (!values.empty() && n.list &&
+            (ctx_.initializers->is_aggregate(type) || ctx_.initializers->initializer_list_constructor(type))) {
+            return new_from_list(std::move(node), *n.list, type, resolved->is_const, range);
+        }
         std::vector<BExprPtr> args;
-        for (const auto& a : n.args) {
+        for (const auto& a : values) {
             auto bound = bind(a);
             if (!bound) {
                 return nullptr;
@@ -2992,12 +3061,12 @@ BExprPtr ExpressionBinder::new_expr(const ast::NewExpr& n, SourceRange range) {
                 node.loop_temps = ctx_.allocate_local(3);  // headers and constructors for every element
             }
         }
-    } else if (!n.args.empty()) {
-        if (n.args.size() != 1) {
-            ctx_.report(DiagnosticFactory::too_many_initializers(range, 1, n.args.size()));
+    } else if (!values.empty()) {
+        if (values.size() != 1) {
+            ctx_.report(DiagnosticFactory::too_many_initializers(range, 1, values.size()));
             return nullptr;
         }
-        node.scalar_init = bind_converted(n.args.front(), type);
+        node.scalar_init = bind_converted(values.front(), type);
         if (!node.scalar_init) {
             return nullptr;
         }

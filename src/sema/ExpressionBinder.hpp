@@ -19,6 +19,7 @@
 #include "ast/Expr.hpp"
 
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
@@ -74,8 +75,17 @@ public:
     /// What a callee receives for a parameter of type `param`.
     [[nodiscard]] BExprPtr as_argument(BExprPtr arg, TypeRef param);
 
+    /// The object that `pointer`, the cell of a member that is a reference, points to.
+    [[nodiscard]] BExprPtr referred(BExprPtr pointer);
+
     /// A temporary in the current frame holding the scalar `value`.
     [[nodiscard]] BExprPtr materialize(BExprPtr value);
+
+    /// An object of class `type`: a temporary. If the expression being bound is what names it, as
+    /// `Cow(3)` does, it can be the result of the function: see bind_result. `build` constructs it
+    /// in the lvalue that it gets.
+    [[nodiscard]] BExprPtr create_object(TypeRef type, SourceRange range, bool named,
+                                         const std::function<bool(BExprPtr target, std::vector<BStmt>& out)>& build);
 
     /// `this` inside a member function (a pointer rvalue), or null.
     [[nodiscard]] BExprPtr this_pointer(SourceRange range);
@@ -112,6 +122,10 @@ public:
         return call_candidates(name, {}, std::move(args), range, range, std::move(object), true);
     }
 
+    /// `object.begin()` or, if its class has no such member, `begin(object)`, a function of the
+    /// namespace of the class: how `for (x : object)` gets where it starts and ends.
+    [[nodiscard]] BExprPtr range_limit(BExprPtr object, const std::string& name, SourceRange range);
+
     /// Calls `name`: one of `candidates` or, with an `object`, one of its
     /// member functions (dispatched virtually if `dynamic`) or one of the
     /// `member_templates` instances. `templates_only`: `obj.f<int>()`.
@@ -119,6 +133,13 @@ public:
                              SourceRange range, SourceRange callee_range, BExprPtr object, bool dynamic,
                              const std::vector<Callee>& member_templates = {}, bool templates_only = false);
 
+    /// What `expr` gives, for a function that returns a `type`. If it is an object that it creates,
+    /// as `Cow(3)` or a call to another function, that is the result itself, `result()`: nothing is
+    /// copied. `in_place` says so.
+    BExprPtr bind_result(const ast::Expr& expr, TypeRef type, const std::function<BExprPtr()>& result, bool& in_place);
+
+    /// `new T{a, b}` for a class whose members or list take the values.
+    BExprPtr new_from_list(BNew node, const ast::InitList& list, TypeRef type, bool is_const, SourceRange range);
     /// `new T(source)` for a class copied cell by cell.
     BExprPtr heap_copy(BNew node, BExprPtr source, TypeRef type, bool is_const, SourceRange range);
     /// `requires (T a) { a + a; }`: a compile-time bool.
@@ -134,10 +155,12 @@ public:
                         SourceRange callee_range, bool invoked);
 
     /// `Point(1, 2)`: a temporary object built by a constructor.
-    [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range);
+    [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range,
+                                               bool named = false);
     /// A temporary of `type` list-initialized from `list` (an argument
     /// `{5, 2}`, `v = {4, 5}`, `for (int x : {1, 2})`).
-    [[nodiscard]] BExprPtr list_temporary(TypeRef type, const ast::InitList& list, SourceRange range);
+    [[nodiscard]] BExprPtr list_temporary(TypeRef type, const ast::InitList& list, SourceRange range,
+                                          bool named = false);
 
     /// A pointer to free function `function` (its id + 1), as `twice` or `&twice`.
     BExprPtr function_pointer(std::uint32_t function, SourceRange range);
@@ -290,6 +313,16 @@ private:
     AnalysisContext& ctx_;
     /// Finds members of classes.
     MemberLookup members_;
+    /// The expression being bound, the innermost one.
+    const ast::Expr* current_ = nullptr;
+    /// Where to create the object that an expression makes, if it makes a `type`: see bind_result.
+    struct Place {
+        const ast::Expr* expr = nullptr;
+        TypeRef type = TypeTable::kVoid;
+        const std::function<BExprPtr()>* target = nullptr;
+        bool used = false;
+    };
+    Place place_;
 };
 
 }  // namespace cppi::sema

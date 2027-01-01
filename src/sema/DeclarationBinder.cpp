@@ -111,6 +111,18 @@ bool DeclarationBinder::bind_loop_variable(const ast::DeclStmt& decl, BExprPtr e
     return declare_variable(decl.type, decl.vars.front(), range, out, std::move(element));
 }
 
+std::optional<std::string> DeclarationBinder::declare_hidden(BExprPtr value, SourceRange range,
+                                                             std::vector<BStmt>*& out) {
+    ast::TypeSpec spec;
+    spec.name = "auto";
+    spec.range = range;
+    ast::VarDeclarator var;
+    var.declarator.name = "__hidden@" + std::to_string(++hidden_variables_);
+    var.declarator.range = range;
+    return declare_object(spec, var, range, out, std::move(value), false) ? std::optional(var.declarator.name)
+                                                                          : std::nullopt;
+}
+
 bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::VarDeclarator& var, SourceRange range,
                                          std::vector<BStmt>*& out, BExprPtr loop_element) {
     const bool global = ctx_.symbols.at_global_scope() && ctx_.fn->function == 0;
@@ -377,7 +389,9 @@ bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::Var
         }
         return false;
     }
-    if (lasting) {
+    if (name.find('@') != std::string::npos) {
+        // Debuggers do not show what the program does not name.
+    } else if (lasting) {
         ctx_.program.globals.push_back(GlobalDebug{name, offset, symbol.type});
     } else {
         ctx_.program.functions[ctx_.fn->function].locals.push_back(
@@ -402,15 +416,8 @@ bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::Var
         }
     } else if (reference) {
         if (bound_init) {
-            const TypeInfo ref = types.info(type);
-            if (!bound_init->lvalue || bound_init->type != ref.target || (bound_init->is_const && !ref.target_const)) {
-                ctx_.report(DiagnosticFactory::reference_needs_lvalue(var.declarator.range, types.name(type)));
-                ok = false;
-            } else {
-                auto address = ExpressionBinder::make(types.pointer_to(ref.target, ref.target_const), false, range,
-                                                      BAddressOf{std::move(bound_init)});
-                out->push_back(wrap(range, BStore{std::move(target), std::move(address)}));
-            }
+            bound_init->range = var.declarator.range;
+            ok = ctx_.initializers->bind_reference_to(std::move(target), type, std::move(bound_init), *out);
         } else {
             const ast::Expr* init = var.style == ast::InitStyle::Direct ? &var.args.front() : var.init.get();
             ok = init != nullptr && ctx_.initializers->bind_reference(std::move(target), type, *init, *out);
@@ -688,7 +695,7 @@ bool DeclarationBinder::bind_structured(const Symbol& whole, const ast::VarDecla
             m.cells = types.cells(f.type);
             auto e = ExpressionBinder::make(f.type, true, range, std::move(m));
             e->is_const = (whole.is_const && !f.is_mutable) || f.is_const;
-            parts.push_back(std::move(e));
+            parts.push_back(f.deref ? ctx_.expressions->referred(std::move(e)) : std::move(e));
         }
     } else {
         ctx_.report(DiagnosticFactory::cannot_convert(var.declarator.range, types.name(type), "[...]"));
@@ -1625,6 +1632,8 @@ void DeclarationBinder::check_returns(const FunctionInfo& info, bool failed, std
 
 void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* decl) {
     const Nesting nesting(ctx_, 2);
+    // It is code that runs, also if what needs it now is the type of an expression that does not.
+    const int unevaluated = std::exchange(ctx_.unevaluated, 0);
     const TypeTable& types = ctx_.types;
     FunctionInfo& info = ctx_.functions[id];
     info.defined = true;
@@ -1676,6 +1685,7 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
     ctx_.symbols.pop();
     names.reset();
     ctx_.fn = previous;
+    ctx_.unevaluated = unevaluated;
 
     if (deduces && fc.result_slot) {
         // It turned out to return a record: the caller says where, after `this`.
@@ -2097,9 +2107,13 @@ void DeclarationBinder::bind_fields(std::uint32_t record, const ast::RecordDef& 
             if (!resolved) {
                 continue;
             }
-            const TypeRef ft = resolved->type;
-            if (resolved->is_auto || types.is_void(ft) || types.is_reference(ft) ||
-                (types.is_array(ft) && types.info(ft).count == 0)) {
+            TypeRef ft = resolved->type;
+            std::optional<TypeRef> reference;
+            if (types.is_reference(ft)) {  // the object keeps where the other one is
+                reference = ft;
+                ft = types.pointer_to(types.info(ft).target, types.info(ft).target_const);
+            }
+            if (resolved->is_auto || types.is_void(ft) || (types.is_array(ft) && types.info(ft).count == 0)) {
                 ctx_.report(
                     DiagnosticFactory::declaration_not_allowed(var.declarator.range, "this kind of data member"));
                 continue;
@@ -2118,7 +2132,9 @@ void DeclarationBinder::bind_fields(std::uint32_t record, const ast::RecordDef& 
             FieldInfo f;
             f.name = var.declarator.name;
             f.type = ft;
-            f.is_const = resolved->is_const;
+            f.reference = reference;
+            f.deref = reference.has_value();
+            f.is_const = resolved->is_const && !reference;
             f.is_mutable = field.type.is_mutable;
             f.access = field.access;
             if (var.style != ast::InitStyle::None) {
@@ -2506,6 +2522,11 @@ void DeclarationBinder::declare_copies(std::uint32_t record) {
         }
         for (const FieldInfo& f : r.fields) {
             visit(f.type, f.name);
+            if (assign && (f.is_const || f.reference)) {  // it keeps the value that it was given
+                out.trivial = false;
+                out.movable = false;
+                out.uncopied = out.uncopied.empty() ? f.name : out.uncopied;
+            }
         }
         return out;
     };
@@ -2650,7 +2671,7 @@ void DeclarationBinder::layout_record(std::uint32_t record) {
     r.plain_init = !r.user_constructors && !r.has_header &&
                    std::ranges::all_of(r.bases, [&](const BaseInfo& b) { return types.plain_init(b.type); }) &&
                    std::ranges::all_of(r.fields, [&](const FieldInfo& f) {
-                       return f.default_init == nullptr && types.plain_init(f.type);
+                       return f.default_init == nullptr && !f.reference && types.plain_init(f.type);
                    });
 }
 

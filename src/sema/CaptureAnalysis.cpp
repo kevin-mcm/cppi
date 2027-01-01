@@ -30,6 +30,11 @@ void CaptureAnalysis::expression(const ast::Expr& e, std::set<std::string>& out)
             expression(*p, out);
         }
     };
+    const auto list = [&](const ast::InitList& l) {
+        for (const auto& item : l.elements) {
+            expression(item, out);
+        }
+    };
     std::visit(detail::Overloaded{
                    [&](const ast::Identifier& id) {
                        if (id.scope.empty()) {
@@ -70,15 +75,14 @@ void CaptureAnalysis::expression(const ast::Expr& e, std::set<std::string>& out)
                    [&](const ast::MemberExpr& m) { sub(m.base); },
                    [&](const ast::CastExpr& c) { sub(c.operand); },
                    [&](const ast::SizeofExpr& s) { sub(s.operand); },
-                   [&](const ast::InitList& l) {
-                       for (const auto& item : l.elements) {
-                           expression(item, out);
-                       }
-                   },
+                   [&](const ast::InitList& l) { list(l); },
                    [&](const ast::NewExpr& n) {
                        sub(n.array_size);
                        for (const auto& a : n.args) {
                            expression(a, out);
+                       }
+                       if (n.list) {
+                           list(*n.list);
                        }
                    },
                    [&](const ast::DeleteExpr& d) { sub(d.operand); },

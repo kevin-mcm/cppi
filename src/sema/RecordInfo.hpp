@@ -46,7 +46,9 @@ struct FieldInfo {
     std::shared_ptr<const std::vector<Scope*>> default_home;
     /// Where it is declared.
     SourceRange range;
-    bool deref = false;  ///< a lambda's by-reference capture: the cell points to the variable
+    bool deref = false;  ///< the cell points to the object: a reference, or a lambda's capture by reference
+    /// The type of a member that is a reference; `type` is then the pointer that the object keeps.
+    std::optional<TypeRef> reference;
 };
 
 /// A direct base class of a record.

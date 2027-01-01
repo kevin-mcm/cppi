@@ -2762,8 +2762,13 @@ ast::Expr TreeConverter::convert_new(TSNode node) const {
     const TSNode arguments = field(node, "arguments");
     if (!ts_node_is_null(arguments)) {
         n.has_parens = true;
-        for (const TSNode arg : named_children(arguments)) {
-            n.args.push_back(convert_expr(arg));
+        ast::Expr values = convert_expr(arguments);
+        if (auto* const list = std::get_if<ast::InitList>(&values.node)) {  // `new Point{1, 2}`
+            n.list = std::move(*list);
+        } else {
+            for (const TSNode arg : named_children(arguments)) {
+                n.args.push_back(convert_expr(arg));
+            }
         }
     }
     return {range, std::move(n)};
