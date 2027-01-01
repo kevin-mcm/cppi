@@ -1,5 +1,5 @@
-# CI workflow: format check, builds and tests on every platform, Android,
-# WebAssembly, sanitizers, clang-tidy, coverage and a short fuzz run.
+# CI workflow: format check, the reference, builds and tests on every platform,
+# Android, WebAssembly, sanitizers, clang-tidy, coverage and a short fuzz run.
 #
 # Author: kevin-mcm <kevincardenasmiranda9@gmail.com>
 # Date:   2026-10-08
@@ -37,7 +37,20 @@ jobs:
         uses: ./.github/actions/code-changed
 
   # ---------------------------------------------------------------------------
-  # Every other job needs this one, so skipping it on a documentation-only
+  # The reference that releases publish. It needs no other job: documentation
+  # alone can break it.
+  reference:
+    name: Reference
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install Doxygen
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends doxygen
+      - name: Make the reference
+        run: tools/reference.sh dist
+
+  # ---------------------------------------------------------------------------
+  # Every job below needs this one, so skipping it on a documentation-only
   # pull request skips them all.
   format:
     name: Format
@@ -294,7 +307,7 @@ jobs:
   # documentation-only pull request waiting forever.
   result:
     name: CI result
-    needs: [changes, format, build, android, webassembly, sanitizers, static-analysis, coverage, fuzz]
+    needs: [changes, reference, format, build, android, webassembly, sanitizers, static-analysis, coverage, fuzz]
     if: always()
     runs-on: ubuntu-24.04
     steps:

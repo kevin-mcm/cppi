@@ -4,6 +4,9 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+### Added
+- Each release comes with the reference of the public API, `cppi-<version>-reference.tar.gz`, which [cppi's site](https://cppi-site.vercel.app/en/versions) shows.
+
 ## [1.0.1] - 2026-12-31
 
 ### Fixed

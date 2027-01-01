@@ -4,10 +4,10 @@
 
 | Workflow | When | What it does |
 |---|---|---|
-| `ci.yml` | push to `master`, every PR | Formatting; build and tests on every platform (table below); ASan + UBSan; clang-tidy; coverage (minimum 85%); 60 s of fuzzing. |
+| `ci.yml` | push to `master`, every PR | Formatting; the reference of the public API; build and tests on every platform (table below); ASan + UBSan; clang-tidy; coverage (minimum 85%); 60 s of fuzzing. |
 | `benchmarks.yml` | push to `master`, every PR | Runs the benchmarks of `master` before the change and after it, in turns on the same runner. Fails, and comments on the PR, if anything gets more than 50% slower. On `master`, also stores the times in the `gh-pages` branch. |
 | `nightly.yml` | every night | 30 minutes of fuzzing with a persistent corpus. |
-| `package.yml` | called by `release.yml`, or by hand | Builds the Conan bundles for every target and the `cppi-run` binaries, and keeps them as workflow artifacts (see [Packages](#packages)). |
+| `package.yml` | called by `release.yml`, or by hand | Builds the Conan bundles for every target, the `cppi-run` binaries and the reference, and keeps them as workflow artifacts (see [Packages](#packages)). |
 | `release.yml` | on pushing a `vX.Y.Z` tag | Checks the version, runs `package.yml`, creates a GitHub Release with its files, and uploads the Conan package to the remote if one is configured. |
 
 ### Platform matrix
@@ -36,7 +36,7 @@ In GitHub (*Settings → Branches → Branch protection* for `master`), make the
 - `CI result`, which fails when any job of `ci.yml` fails or is cancelled
 - `benchmark`
 
-Do not require the individual jobs of `ci.yml`. A pull request that only touches documentation (`docs/`, Markdown files, `LICENSE`) skips every build, and a skipped matrix job never reports its per-configuration names, so those checks would stay pending. `CI result` and `benchmark` report as passed when skipped. Pushes to `master` always build.
+Do not require the individual jobs of `ci.yml`. A pull request that only touches documentation (`docs/`, Markdown files, `LICENSE`) skips every build, though not the reference, and a skipped matrix job never reports its per-configuration names, so those checks would stay pending. `CI result` and `benchmark` report as passed when skipped. Pushes to `master` always build.
 
 ## Versioning
 
@@ -64,6 +64,7 @@ Do not require the individual jobs of `ci.yml`. A pull request that only touches
 | `cppi-<version>-conan-all.tgz` | Every target below in one bundle |
 | `cppi-<version>-conan-<target>.tgz` | One target |
 | `cppi-run-<version>-linux-x86_64.tar.gz`, `…-linux-arm64.tar.gz` | The console tool, with the examples |
+| `cppi-<version>-reference.tar.gz` | The reference of the public API as Doxygen's pages, with [the guide for games](integrating.md), [the catalog of diagnostics](diagnostics.md) and the changelog |
 | `SHA256SUMS` | Checksums of every file |
 
 | Target | Profile | Build type |
@@ -80,6 +81,16 @@ To build a bundle locally (the same script the workflow runs):
 ```bash
 tools/conan-bundle.sh conan/profiles/ci Release dist/cppi-linux-x86_64-release.tgz
 ```
+
+[cppi's site](https://cppi-site.vercel.app) shows the reference of every version. Once a day it looks for new ones and takes this file from their releases, so publishing a version is enough. To see it before that, with Doxygen installed:
+
+```bash
+tools/reference.sh dist   # dist/cppi-<version>-reference.tar.gz
+```
+
+It fails if a comment or a document has a mistake, such as a parameter that does not exist or a link that leads nowhere.
+
+The releases up to 1.0.1 are older than this file, but the site has their reference too: the same script made it from the source tree of each one (`tools/reference.sh dist <tree>`).
 
 ### Using the packages from a game
 

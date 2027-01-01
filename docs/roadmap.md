@@ -74,4 +74,3 @@ Written in C++ and compiled together with the player's code (see [ADR 0008](adr/
 - Host function overloading.
 - Columns in characters as well as bytes (for editors that count characters).
 - Thread tests on WebAssembly (requires building with pthreads).
-- Doxygen API documentation published on GitHub Pages.

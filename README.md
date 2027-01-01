@@ -119,7 +119,7 @@ docs/              Architecture, decisions (ADR), CI/CD, diagnostics, roadmap
 ## Documentation
 
 - [Architecture and patterns](docs/architecture.md)
-- API reference: run `doxygen` at the repository root (HTML in `build/doxygen/html`)
+- API reference of each version: on [cppi's site](https://cppi-site.vercel.app/en/versions), and in each release as `cppi-<version>-reference.tar.gz`. For the whole project, private parts included, run `mkdir -p build && doxygen` (HTML in `build/doxygen/html`)
 - [Design decisions (ADR)](docs/adr/)
 - [Diagnostics catalog](docs/diagnostics.md) (for translators)
 - [Integrating with the game](docs/integrating.md)
