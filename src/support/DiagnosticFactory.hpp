@@ -180,6 +180,13 @@ public:
     [[nodiscard]] static Diagnostic internal_error(SourceRange range, std::string_view what);
     /// DiagCode::AssertionFailed (E0408); args: condition (that of an `assert`).
     [[nodiscard]] static Diagnostic assertion_failed(SourceRange range, std::string_view condition);
+    /// DiagCode::Deadlock (E0409); args: none.
+    [[nodiscard]] static Diagnostic deadlock(SourceRange range);
+    /// DiagCode::WaitingThread (E0410); note; args: thread and `what` it waits for: [name, owner] of a lock,
+    /// [target] (a thread that must end) or [condition] (a condition variable).
+    [[nodiscard]] static Diagnostic waiting_thread(SourceRange range, std::uint32_t thread, std::vector<DiagArg> what);
+    /// DiagCode::ThreadNotJoined (E0411); args: none.
+    [[nodiscard]] static Diagnostic thread_not_joined(SourceRange range);
     /// DiagCode::ConstraintsNotSatisfied (E0238); args: function, [constraint] (C++20 concepts).
     [[nodiscard]] static Diagnostic constraints_not_satisfied(SourceRange range, std::string_view function,
                                                               std::optional<std::string> constraint);
@@ -212,6 +219,11 @@ public:
     [[nodiscard]] static Diagnostic invalid_shift(SourceRange range, std::int64_t amount);
     /// DiagCode::MemoryLeak (E0510); warning; args: count.
     [[nodiscard]] static Diagnostic memory_leak(SourceRange range, std::int64_t count);
+    /// DiagCode::DataRace (E0514); args: [name] (of the variable), thread, other.
+    [[nodiscard]] static Diagnostic data_race(SourceRange range, std::optional<std::string> name, std::uint32_t thread,
+                                              std::uint32_t other);
+    /// DiagCode::RacingAccess (E0515); note; args: thread.
+    [[nodiscard]] static Diagnostic racing_access(SourceRange range, std::uint32_t thread);
 };
 
 }  // namespace cppi::detail

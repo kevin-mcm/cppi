@@ -24,6 +24,7 @@ target_sources(
           codegen/Disassembler.cpp
           codegen/OpCode.cpp
           codegen/Reachability.cpp
+          library/Concurrency.cpp
           library/Headers.cpp
           library/LibraryStandards.cpp
           library/Prelude.cpp
@@ -73,8 +74,11 @@ target_sources(
           support/Standard.cpp
           vm/HostCallInvoker.cpp
           vm/Memory.cpp
+          vm/RaceDetector.cpp
+          vm/Scheduler.cpp
           vm/VariableInspector.cpp
           vm/Vm.cpp
+          vm/VmThreads.cpp
   PUBLIC FILE_SET
          public_headers
          TYPE

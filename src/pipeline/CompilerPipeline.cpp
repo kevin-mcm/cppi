@@ -41,7 +41,12 @@ CompilerOutput CompilerPipeline::compile(std::string_view source) const {
         return output;
     }
 
-    auto analysis = sema::Analyzer(*host_, options_).analyze(parsed.unit, prelude.ok() ? &prelude.unit : nullptr);
+    std::vector<const ast::TranslationUnit*> parts{&prelude.unit};
+    if (library::Prelude::needs_concurrency(prepared.text)) {
+        thread_local const parse::ParseResult concurrency = parser.parse(library::Prelude::concurrency());
+        parts.push_back(&concurrency.unit);
+    }
+    auto analysis = sema::Analyzer(*host_, options_).analyze(parsed.unit, parts);
     const bool has_errors = analysis.has_errors();
     report(std::move(analysis.diagnostics));
     if (has_errors) {

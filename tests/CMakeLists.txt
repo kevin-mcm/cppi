@@ -18,6 +18,7 @@ add_executable(
   unit/DebuggerTest.cpp
   unit/ModernTest.cpp
   unit/CompletenessTest.cpp
+  unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp
   unit/DiagnosticsTest.cpp
   unit/NumberFormatTest.cpp)

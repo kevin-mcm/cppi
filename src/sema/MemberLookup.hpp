@@ -30,6 +30,8 @@ struct MemberResult {
     const FieldInfo* field = nullptr;                     ///< Field
     const std::vector<std::uint32_t>* methods = nullptr;  ///< Methods: function ids
     ast::Access access = ast::Access::Public;             ///< effective access through the inheritance path
+    /// The class that `access` is about: `owner`, or the one that inherits privately from it.
+    std::uint32_t holder = 0;
 };
 
 /// Finds members by name in a class and its bases, and checks access.
@@ -52,8 +54,9 @@ public:
 
 private:
     /// Appends to `found` the declarations of `name` visible from `record`,
-    /// stopping at the first class that declares it on each path.
-    void search(std::uint32_t record, std::string_view name, ast::Access path_access,
+    /// stopping at the first class that declares it on each path. `heir` is the last
+    /// class of the path that inherits privately, if any.
+    void search(std::uint32_t record, std::string_view name, ast::Access path_access, std::optional<std::uint32_t> heir,
                 std::vector<MemberResult>& found) const;
 
     /// The type table.

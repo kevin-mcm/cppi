@@ -20,6 +20,11 @@ class Prelude {
 public:
     /// The prelude's C++ source, compiled before the player's code.
     [[nodiscard]] static std::string_view source() noexcept;
+    /// The part about threads, locks, atomics and time: compiled after source(),
+    /// and only for the programs that use it, which pay for it in time.
+    [[nodiscard]] static std::string_view concurrency() noexcept;
+    /// True if `source`, a program, has a word that can name something of concurrency().
+    [[nodiscard]] static bool needs_concurrency(std::string_view source) noexcept;
 };
 
 }  // namespace cppi::library

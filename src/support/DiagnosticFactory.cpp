@@ -387,6 +387,19 @@ Diagnostic DiagnosticFactory::assertion_failed(SourceRange range, std::string_vi
     return make(DiagCode::AssertionFailed, range, {{"condition", std::string(condition)}});
 }
 
+Diagnostic DiagnosticFactory::deadlock(SourceRange range) {
+    return make(DiagCode::Deadlock, range);
+}
+
+Diagnostic DiagnosticFactory::waiting_thread(SourceRange range, std::uint32_t thread, std::vector<DiagArg> what) {
+    what.insert(what.begin(), DiagArg{"thread", std::int64_t{thread}});
+    return make(DiagCode::WaitingThread, range, std::move(what), Severity::Note);
+}
+
+Diagnostic DiagnosticFactory::thread_not_joined(SourceRange range) {
+    return make(DiagCode::ThreadNotJoined, range);
+}
+
 Diagnostic DiagnosticFactory::internal_error(SourceRange range, std::string_view what) {
     return make(DiagCode::InternalError, range, {{"what", std::string(what)}});
 }
@@ -413,6 +426,19 @@ Diagnostic DiagnosticFactory::invalid_shift(SourceRange range, std::int64_t amou
 
 Diagnostic DiagnosticFactory::memory_leak(SourceRange range, std::int64_t count) {
     return make(DiagCode::MemoryLeak, range, {{"count", count}}, Severity::Warning);
+}
+
+Diagnostic DiagnosticFactory::data_race(SourceRange range, std::optional<std::string> name, std::uint32_t thread,
+                                        std::uint32_t other) {
+    std::vector<DiagArg> args{{"thread", std::int64_t{thread}}, {"other", std::int64_t{other}}};
+    if (name) {
+        args.insert(args.begin(), DiagArg{"name", std::move(*name)});
+    }
+    return make(DiagCode::DataRace, range, std::move(args));
+}
+
+Diagnostic DiagnosticFactory::racing_access(SourceRange range, std::uint32_t thread) {
+    return make(DiagCode::RacingAccess, range, {{"thread", std::int64_t{thread}}}, Severity::Note);
 }
 
 }  // namespace cppi::detail

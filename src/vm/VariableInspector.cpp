@@ -174,7 +174,7 @@ std::optional<std::string> VariableInspector::path_in(std::uint32_t address, std
         const std::uint32_t i = (address - start) / elem;
         return path_in(address, start + i * elem, t.element, name + "[" + std::to_string(i) + "]");
     }
-    if (t.kind == ValueKind::Record) {
+    if (t.kind == ValueKind::Record && !t.library) {
         for (const auto& f : t.fields) {
             if (auto p = path_in(address, start + f.offset, f.type, name + "." + f.name)) {
                 return p;

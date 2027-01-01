@@ -65,7 +65,28 @@ public:
     /// nullopt when the stack would overflow into the heap.
     [[nodiscard]] std::optional<std::uint32_t> push_frame(std::uint32_t cells);
     /// Pops every frame from `base` up.
-    void pop_frame(std::uint32_t base) noexcept { top_ = base; }
+    void pop_frame(std::uint32_t base) noexcept {
+        if (thread_stack_ == nullptr) [[likely]] {
+            top_ = base;
+        } else {
+            pop_thread_frame(base);
+        }
+    }
+
+    // --- Stacks of the other threads ---------------------------------------
+    /// The frames of a thread other than the main one: segments of the heap,
+    /// as many as its calls need.
+    struct ThreadStack {
+        /// Blocks it uses, with the innermost frames in the last one.
+        std::vector<std::size_t> segments;
+    };
+    /// Cells of the first segment of a thread; each new one is twice as big.
+    static constexpr std::uint32_t kSegmentCells = 256;
+
+    /// From now on frames go to `stack`; nullptr: to the main thread's. Not owned.
+    void use_stack(ThreadStack* stack) noexcept { thread_stack_ = stack; }
+    /// Takes back the segments of a thread that ended.
+    void free_stack(ThreadStack& stack);
 
     // --- Direct access (addresses already validated) --------------------------
     /// The cell at `address`.
@@ -95,7 +116,7 @@ public:
     [[nodiscard]] Fault allocate(std::uint32_t cells, bool zero, bool array, std::int64_t& pointer);
     /// Frees the heap block starting at `address`.
     [[nodiscard]] Fault release(std::uint32_t address, bool array);
-    /// Heap blocks not freed yet (leaks, at the end of a run).
+    /// Heap blocks not freed yet (leaks, at the end of a run), other than the stacks of threads.
     [[nodiscard]] std::size_t live_blocks() const noexcept;
     /// Cells of the live heap block that starts at `address`, or nullopt.
     [[nodiscard]] std::optional<std::uint32_t> block_cells(std::uint32_t address) const;
@@ -111,9 +132,17 @@ private:
         bool array = false;
         /// Not freed yet.
         bool alive = true;
+        /// Cells it can hold, if it is a segment of a thread's stack (`cells` are the ones in use); otherwise 0.
+        std::uint32_t capacity = 0;
     };
     /// The block containing `address`, or nullptr.
     [[nodiscard]] const Block* block_at(std::uint32_t address) const;
+    /// Adds a block of `size` heap cells; returns its index, or nullopt if the heap is full.
+    [[nodiscard]] std::optional<std::size_t> add_block(std::uint32_t size, const Block& block);
+    /// push_frame() on thread_stack_.
+    [[nodiscard]] std::optional<std::uint32_t> push_thread_frame(std::uint32_t cells);
+    /// pop_frame() on thread_stack_.
+    void pop_thread_frame(std::uint32_t base) noexcept;
 
     /// Stack cells.
     std::vector<std::int64_t> stack_;
@@ -128,6 +157,8 @@ private:
     /// Every block ever allocated.
     std::vector<Block> blocks_;
     std::map<std::uint32_t, std::size_t> block_index_;  ///< start -> block
+    ThreadStack* thread_stack_ = nullptr;               ///< see use_stack()
+    std::vector<std::size_t> free_segments_;            ///< of threads that ended, or returned from deep calls
 };
 
 }  // namespace cppi::detail

@@ -95,6 +95,7 @@ struct TypeMeta {
         std::uint32_t type = 0;
     };
     std::vector<Field> fields;  ///< records: every field, bases flattened
+    bool library = false;       ///< records: of the standard library, whose fields the player does not know
 };
 
 /// A variable, for debuggers.

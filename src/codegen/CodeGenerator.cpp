@@ -143,6 +143,7 @@ void CodeGenerator::build_metadata() {
                         m.fields.push_back(TypeMeta::Field{f.name, base + f.offset, f.type});
                     }
                 };
+                m.library = types_.record(t).library;
                 flatten(flatten, types_.info(t).decl, 0);
                 for (const auto& [v, off] : types_.record(t).virtual_base_offsets) {
                     flatten(flatten, v, off);
@@ -299,6 +300,8 @@ void CodeGenerator::try_statement(const BTry& t, SourceRange range) {
 void CodeGenerator::statement(const BStmt& s) {
     const SourceRange range = s.range;
     const std::size_t start = out_.code.size();
+    const bool priced = !unpriced_;
+    unpriced_ = unpriced_ || s.library;
     std::visit(Overloaded{
                    [&](const BExprStmt& e) { discard(e.expr); },
                    [&](const BStore& st) {
@@ -397,6 +400,7 @@ void CodeGenerator::statement(const BStmt& s) {
                    },
                },
                s.node);
+    unpriced_ = !priced;
     if (s.counted) {
         count_from(start);
     }
@@ -1042,7 +1046,7 @@ void CodeGenerator::call(const BCall& c, const BExpr& e) {
     const BoundFunction& callee = program_.functions[c.function];
     std::size_t index = 0;
     long pushed = 0;
-    const bool method = !c.indirect && callee.record.has_value();
+    const bool method = !c.indirect && callee.has_this;
     auto result_slot = [&]() {
         if (c.result_target) {
             address(*c.result_target);

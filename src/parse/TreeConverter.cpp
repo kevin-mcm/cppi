@@ -665,7 +665,7 @@ std::optional<ast::MethodTemplate> TreeConverter::convert_method_template(TSNode
     t.params = std::move(*params);
     for (const TSNode child : children) {
         if (kind_of(child) == "requires_clause") {
-            t.requires_clause = std::make_unique<ast::Expr>(convert_constraint(field(child, "constraint")));
+            t.requires_clause = std::make_unique<ast::Expr>(convert_clause(child));
         }
     }
     t.decl = std::move(*fn);
@@ -681,7 +681,7 @@ std::optional<ast::Stmt> TreeConverter::convert_template(TSNode node) const {
     t.params = std::move(*params);
     for (const TSNode child : named_children(node)) {
         if (kind_of(child) == "requires_clause") {
-            t.requires_clause = std::make_unique<ast::Expr>(convert_constraint(field(child, "constraint")));
+            t.requires_clause = std::make_unique<ast::Expr>(convert_clause(child));
         }
     }
     const auto children = named_children(node);
@@ -730,7 +730,7 @@ std::optional<ast::Stmt> TreeConverter::convert_typedef(TSNode node) const {
 // Declarations
 // =============================================================================
 
-std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl) const {
+std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl, bool is_field) const {
     ast::TypeSpec spec;
     const TSNode type = field(decl, "type");
     if (!ts_node_is_null(type)) {
@@ -756,6 +756,8 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl) const
                 spec.is_consteval = true;
             } else if (q == "inline") {
                 spec.is_inline = true;
+            } else if (q == "mutable" && is_field) {
+                spec.is_mutable = true;
             } else if (q != "volatile") {
                 return std::nullopt;
             }
@@ -947,7 +949,8 @@ bool TreeConverter::convert_declarator(TSNode node, ast::Declarator& out) const 
                 if (param->type.name == "void" && param->declarator.parts.empty() && param->declarator.name.empty()) {
                     continue;  // `(void)`: no parameters
                 }
-                part.params.push_back(ast::TypeDesc{std::move(param->type), std::move(param->declarator), nullptr});
+                part.params.push_back(
+                    ast::TypeDesc{std::move(param->type), std::move(param->declarator), nullptr, nullptr});
             }
             out.parts.push_back(std::move(part));
             if (function_type) {
@@ -1394,7 +1397,7 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
             fn.is_override = fn.is_override || text(child) == "override";
             fn.is_final = fn.is_final || text(child) == "final";
         } else if (kind == "requires_clause") {
-            fn.requires_clause = std::make_shared<ast::Expr>(convert_constraint(field(child, "constraint")));
+            fn.requires_clause = std::make_shared<ast::Expr>(convert_clause(child));
         } else if (kind == "noexcept") {
             // noexcept is accepted and not checked
         } else if (kind == "throw_specifier" || kind == "trailing_return_type" || kind == "ref_qualifier") {
@@ -1494,6 +1497,12 @@ std::optional<std::vector<ast::TypeDesc>> TreeConverter::convert_template_args(T
         if (!desc) {
             return std::nullopt;
         }
+        const TSNode call = field(child, "declarator");
+        if (!ts_node_is_null(call) && kind_of(call) == "abstract_function_declarator") {
+            if (auto expr = abstract_as_expr(field(child, "type"), call)) {
+                desc->value_reading = std::make_shared<ast::Expr>(std::move(*expr));
+            }
+        }
         args.push_back(std::move(*desc));
     }
     return args;
@@ -1579,7 +1588,7 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             ast::FieldDecl f;
             f.access = access;
             f.range = range_of(member);
-            auto type = convert_type_spec(member);
+            auto type = convert_type_spec(member, true);
             if (!type) {
                 return std::nullopt;
             }
@@ -1906,6 +1915,9 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (ts_node_is_null(base) || ts_node_is_null(member)) {
             return unsupported_expr(node);
         }
+        if (operator_of(node) == ".*") {
+            return {range, ast::Unsupported{"object.*pointer", {}}};
+        }
         ast::MemberExpr m;
         if (kind_of(member) == "template_method") {
             const TSNode name = field(member, "name");
@@ -1944,7 +1956,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (kind_of(type) == "type_descriptor") {
             desc = convert_type_desc(type);  // C's `(T){...}`
         } else if (auto spec = convert_type_node(type)) {
-            desc = ast::TypeDesc{std::move(*spec), {}, nullptr};
+            desc = ast::TypeDesc{std::move(*spec), {}, nullptr, nullptr};
         }
         if (!desc) {
             return unsupported_expr(node);
@@ -2019,6 +2031,12 @@ bool TreeConverter::has_template_name(TSNode node) const {
         }
     }
     return kind_of(current) == "template_function" || kind_of(current) == "template_type";
+}
+
+ast::Expr TreeConverter::convert_clause(TSNode clause) const {
+    // Not by field: in `requires (…)`, the first thing that the "constraint" field names is the parenthesis.
+    const auto parts = named_children(clause);
+    return parts.empty() ? ast::Expr{} : convert_constraint(parts.front());
 }
 
 ast::Expr TreeConverter::convert_constraint(TSNode node) const {

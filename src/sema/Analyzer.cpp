@@ -20,6 +20,7 @@
 
 #include <iterator>
 #include <utility>
+#include <vector>
 
 namespace cppi::sema {
 
@@ -37,7 +38,8 @@ void date(Symbol& symbol, std::optional<Standard> since) {
 
 }  // namespace
 
-AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::TranslationUnit* prelude) const {
+AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
+                                 const std::vector<const ast::TranslationUnit*>& library) const {
     AnalysisResult result;
     AnalysisContext ctx(host_, options_, result.diagnostics);
 
@@ -74,10 +76,17 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit, const ast::Tr
 
     BBlock body;
     std::vector<BStmt>* out = &body.statements;
-    if (prelude != nullptr) {
-        const LibraryScope library(ctx, SourceRange{});
-        for (const auto& statement : prelude->statements) {
-            statements.bind(statement, out);
+    if (!library.empty()) {
+        const LibraryScope scope(ctx, SourceRange{});
+        for (const ast::TranslationUnit* part : library) {
+            for (const auto& statement : part->statements) {
+                statements.bind(statement, out);
+            }
+        }
+        for (std::vector<BStmt>* const setup : {&body.statements, &declarations.global_cleanup()}) {
+            for (BStmt& statement : *setup) {
+                statement.library = true;
+            }
         }
         // Library names newer than C++98 remember their standard (E0304).
         if (Scope* std_scope = ctx.symbols.find_namespace({"std"})) {

@@ -94,6 +94,9 @@ enum class DiagCode : std::uint16_t {
     NoActiveException = 406,      ///< args: none (`throw;` outside a handler)
     InternalError = 407,          ///< args: what (a bug in cppi, not in the program)
     AssertionFailed = 408,        ///< args: condition (of an `assert`)
+    Deadlock = 409,               ///< args: none (a WaitingThread note follows for each thread)
+    WaitingThread = 410,          ///< note; args: thread, [name, owner], [target], [condition] (what it waits for)
+    ThreadNotJoined = 411,        ///< args: none (a std::thread destroyed without join() or detach())
     // Undefined behavior ----------------------------------------------------
     DivisionByZero = 500,     ///< args: none
     IntegerOverflow = 501,    ///< args: type
@@ -109,6 +112,9 @@ enum class DiagCode : std::uint16_t {
     PureVirtualCall = 511,    ///< args: function
     InvalidPointer = 512,     ///< args: none
     BadAccess = 513,          ///< args: what ("std::optional" or "std::expected")
+    DataRace = 514,           ///< args: [name], thread, other (two threads that use it at once)
+    RacingAccess = 515,       ///< note; args: thread (the other use of a DataRace)
+    MutexNotOwned = 516,      ///< args: none (unlocked by a thread that does not hold it)
 };
 
 /// True for codes in the 5xx group.

@@ -32,6 +32,8 @@ struct FieldInfo {
     TypeRef type = 0;
     /// Declared `const`.
     bool is_const = false;
+    /// Declared `mutable`: it can change in a const object.
+    bool is_mutable = false;
     std::uint32_t offset = 0;  ///< in cells, from the start of the record
     /// Member access.
     ast::Access access = ast::Access::Public;
@@ -77,12 +79,19 @@ struct RecordInfo {
     std::string name;
     Scope* home = nullptr;     ///< the namespace it was declared in (argument-dependent lookup)
     Scope* statics = nullptr;  ///< static data members and static member functions
+    /// The class of the member function that a lambda or a local class is written in, whose private
+    /// members it can use ([class.local], [class.access.nest]).
+    std::optional<std::uint32_t> enclosing;
     /// Declared with `class` (private by default).
     bool is_class = false;
     /// The definition has been seen.
     bool complete = false;
+    /// Declared by the standard library: messages do not name its fields.
+    bool library = false;
     /// Declared `final`.
     bool is_final = false;
+    /// The type of `&Class::function`: the function that it stands for (see DeclarationBinder::member_pointer).
+    std::optional<std::uint32_t> member_function;
     /// Where it is declared.
     SourceRange range;
 

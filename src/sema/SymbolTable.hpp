@@ -96,6 +96,10 @@ public:
 
     /// The current chain of scopes (to come back to it later).
     [[nodiscard]] std::vector<Scope*> snapshot() const { return stack_; }
+    /// The current chain of scopes, for after they close: function and block scopes die
+    /// with the code being bound (a class template's parameters live in one), so their
+    /// types, templates, constants and `using namespace` are kept in scopes that last.
+    [[nodiscard]] std::vector<Scope*> lasting();
     /// Makes only `chain` visible (templates are instantiated where they were
     /// declared, not where they are used); returns what was visible before.
     [[nodiscard]] std::vector<Scope*> isolate(std::vector<Scope*> chain) {

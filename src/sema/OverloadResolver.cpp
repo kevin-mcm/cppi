@@ -177,7 +177,7 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
         if (types.is_record(target) && target != arg.type) {
             return false;
         }
-        return rank(arg, p) != ConversionRank::None;
+        return rank(arg, p) < ConversionRank::UserDefined;
     };
     if (std::ranges::any_of(types.record(record).constructors, converts)) {
         return true;
@@ -412,14 +412,16 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
 std::optional<std::vector<BExprPtr>> OverloadResolver::prepare(const Callee& callee, std::vector<BExprPtr> args,
                                                                SourceRange call_range) {
     const auto params = param_types(callee);
-    // Default arguments are bound at the call site.
+    // Default arguments are bound at the call site, with the names of where they are written.
     if (!callee.host && !callee.intrinsic) {
         const auto& info = ctx_.functions[callee.id];
         for (std::size_t i = args.size(); i < params.size(); ++i) {
             if (info.params[i].default_value == nullptr) {
                 return std::nullopt;
             }
+            auto visible = ctx_.symbols.isolate(*info.params[i].default_home);
             auto value = ctx_.expressions->bind(*info.params[i].default_value);
+            ctx_.symbols.restore(std::move(visible));
             if (!value) {
                 return std::nullopt;
             }

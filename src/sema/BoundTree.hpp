@@ -508,6 +508,8 @@ struct BStmt {
     SourceRange range;
     /// The first statement bound from one the player wrote: CostModel::Unit::Statement charges it.
     bool counted = false;
+    /// The standard library sets up a variable of its own: as free as its functions, and without lines.
+    bool library = false;
     /// The node itself.
     std::variant<BExprStmt, BStore, BCopy, BZero, BUninit, BInitHeaders, BBlock, BIf, BLoop, BBreak, BContinue, BReturn,
                  BSwitch, BThrow, BTry, BEndCatch>
@@ -564,6 +566,8 @@ struct BoundFunction {
     /// Virtual dispatch: record index this function belongs to (complete-object vtables
     /// are emitted per record).
     std::optional<std::uint32_t> record;
+    /// Its first parameter is `this`: a member function that is not static.
+    bool has_this = false;
 };
 
 }  // namespace cppi::sema

@@ -44,6 +44,8 @@ constexpr std::string_view kExits = R"(EXIT_SUCCESS 0
 EXIT_FAILURE 1
 )";
 
+constexpr std::string_view kAtomicFlag = "ATOMIC_FLAG_INIT {}\n";
+
 constexpr std::string_view kAssert = "assert(condition) __cppi_assert(static_cast<bool>(condition), #condition)\n";
 constexpr std::string_view kNoAssert = "assert(condition) __cppi_assert(true, \"\")\n";
 
@@ -57,11 +59,15 @@ constexpr Header kHeaders[] = {
     {"algorithm", Standard::Cpp98, {}},
     {"array", Standard::Cpp11, {}},
     {"assert.h", Standard::Cpp98, kAssert},
+    {"atomic", Standard::Cpp11, kAtomicFlag},
+    {"barrier", Standard::Cpp20, {}},
     {"cassert", Standard::Cpp98, kAssert},
     {"cfloat", Standard::Cpp98, kDoubles},
+    {"chrono", Standard::Cpp11, {}},
     {"climits", Standard::Cpp98, kLimits},
     {"compare", Standard::Cpp20, {}},
     {"concepts", Standard::Cpp20, {}},
+    {"condition_variable", Standard::Cpp11, {}},
     {"cstddef", Standard::Cpp98, {}},
     {"cstdlib", Standard::Cpp98, kExits},
     {"exception", Standard::Cpp98, {}},
@@ -70,17 +76,25 @@ constexpr Header kHeaders[] = {
     {"functional", Standard::Cpp98, {}},
     {"initializer_list", Standard::Cpp11, {}},
     {"iostream", Standard::Cpp98, {}},
+    {"latch", Standard::Cpp20, {}},
     {"limits.h", Standard::Cpp98, kLimits},
     {"map", Standard::Cpp98, {}},
     {"memory", Standard::Cpp98, {}},
+    {"mutex", Standard::Cpp11, {}},
     {"numeric", Standard::Cpp98, {}},
     {"optional", Standard::Cpp17, {}},
     {"ostream", Standard::Cpp98, {}},
     {"queue", Standard::Cpp98, {}},
+    {"ratio", Standard::Cpp11, {}},
+    {"semaphore", Standard::Cpp20, {}},
+    {"shared_mutex", Standard::Cpp14, {}},
     {"stack", Standard::Cpp98, {}},
     {"stdexcept", Standard::Cpp98, {}},
     {"stdlib.h", Standard::Cpp98, kExits},
+    {"stop_token", Standard::Cpp20, {}},
     {"string", Standard::Cpp98, {}},
+    {"system_error", Standard::Cpp11, {}},
+    {"thread", Standard::Cpp11, {}},
     {"tuple", Standard::Cpp11, {}},
     {"utility", Standard::Cpp98, {}},
     {"variant", Standard::Cpp17, {}},

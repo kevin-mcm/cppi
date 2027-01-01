@@ -49,6 +49,10 @@ public:
     [[nodiscard]] std::vector<Callee> member_candidates(std::uint32_t record, const std::string& name,
                                                         const std::vector<ast::TypeDesc>& explicit_descs,
                                                         const std::vector<BExprPtr>& args, SourceRange range);
+    /// The same for arguments that are only looked at (an operator's operand).
+    [[nodiscard]] std::vector<Callee> member_candidates(std::uint32_t record, const std::string& name,
+                                                        const std::vector<ast::TypeDesc>& explicit_descs,
+                                                        const std::vector<const BExpr*>& args, SourceRange range);
     /// Instances of the constructor templates of `record` that can take `args`
     /// (candidates next to its ordinary constructors). Not for copying the class itself.
     [[nodiscard]] std::vector<Callee> constructor_candidates(std::uint32_t record, const std::vector<BExprPtr>& args,
@@ -102,6 +106,9 @@ public:
     /// (`for (int x : {1, 2})` needs std::initializer_list<int>).
     [[nodiscard]] std::optional<TypeRef> instantiate_library(std::string_view name, const std::vector<TypeRef>& args,
                                                              SourceRange range);
+    /// The class type `name<descs...>` names, through `symbol`.
+    [[nodiscard]] std::optional<TypeRef> instantiate_named(Symbol* symbol, const std::vector<ast::TypeDesc>& descs,
+                                                           const std::string& name, SourceRange range);
 
 private:
     /// What the body of a template's instance needs to be bound on first use.
@@ -144,11 +151,8 @@ private:
     /// The instance of function template `id` for `args` (made on first use).
     [[nodiscard]] std::optional<std::uint32_t> instantiate_function(std::uint32_t id, const std::vector<TypeRef>& args,
                                                                     SourceRange range);
-    /// The class type `name<descs...>` names, through `symbol`.
     /// What calling a `callable` with one `argument` returns (`__call_result<F, A>`).
     [[nodiscard]] std::optional<TypeRef> call_result(TypeRef callable, TypeRef argument, SourceRange range);
-    [[nodiscard]] std::optional<TypeRef> instantiate_named(Symbol* symbol, const std::vector<ast::TypeDesc>& descs,
-                                                           const std::string& name, SourceRange range);
     /// The instance of class template `id` for `args` (made on first use).
     [[nodiscard]] std::optional<TypeRef> instantiate_class(std::uint32_t id, const std::vector<TypeRef>& args,
                                                            SourceRange range);

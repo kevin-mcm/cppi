@@ -76,8 +76,8 @@ std::optional<TypeRef> TemplateEngine::template_arg(const TemplateInfo& t, std::
     }
     // A value: the expression, or a name the parser read as a type (`N`, a constant).
     std::optional<std::int64_t> value;
-    if (desc.value) {
-        if (auto bound = ctx_.expressions->bind(*desc.value)) {
+    if (const auto& expr = desc.value ? desc.value : desc.value_reading) {
+        if (auto bound = ctx_.expressions->bind(*expr)) {
             value = ctx_.constants.integer(*bound);
         } else {
             return std::nullopt;
@@ -258,6 +258,7 @@ std::optional<TypeRef> TemplateEngine::instantiate_class(std::uint32_t id, const
         RecordInfo info;
         info.name = *name;
         info.is_class = def.is_class;
+        info.library = t.library;
         info.range = def.name_range;
         const TypeRef type = ctx_.types.add_record(std::move(info), depth + 1);
         t.classes[args] = type;
@@ -408,6 +409,10 @@ std::optional<TypeRef> TemplateEngine::instantiate_named(Symbol* symbol, const s
     if (is_library_template(id, "__call_result") && args.size() == 2) {
         return call_result(args[0], args[1], range);
     }
+    // `__common<A, B>` names the type of `A() + B()`, two numbers.
+    if (is_library_template(id, "__common") && args.size() == 2) {
+        return ctx_.conversions.common_arithmetic(args[0], args[1]);
+    }
     // `std::function<int(int)>` is the prelude's __function<int, int>: the
     // function type's result and parameters (up to three) as arguments.
     if (is_library_template(id, "function") && args.size() == 1 && ctx_.types.is_function(args.front())) {
@@ -454,17 +459,24 @@ bool TemplateEngine::unify(const TemplateInfo& t, const ast::TypeSpec& spec, Typ
         return false;
     }
     // The name means what it meant where the template was declared (`variant` inside namespace std).
-    const Symbol* symbol = nullptr;
-    if (spec.scope.empty()) {
-        for (auto it = t.home.rbegin(); it != t.home.rend() && symbol == nullptr; ++it) {
-            symbol = (*it)->find(spec.name);
-        }
+    const auto find = [&]() -> const Symbol* {
+        return spec.scope.empty() ? ctx_.symbols.lookup(spec.name)
+                                  : ctx_.symbols.lookup_qualified(spec.scope, spec.name);
+    };
+    auto visible = ctx_.symbols.isolate(t.home);
+    const Symbol* symbol = t.home.empty() ? nullptr : find();
+    ctx_.symbols.restore(std::move(visible));
+    if (symbol == nullptr) {
+        symbol = find();
     }
     if (symbol == nullptr) {
-        symbol =
-            spec.scope.empty() ? ctx_.symbols.lookup(spec.name) : ctx_.symbols.lookup_qualified(spec.scope, spec.name);
+        return false;
     }
-    if (symbol == nullptr || symbol->kind != SymbolKind::Template || symbol->templates.front() != from->first) {
+    // Inside a class template its name is the class being made, and `Span<R>` names the template again.
+    const auto itself = symbol->kind == SymbolKind::Type ? origin(symbol->type) : std::nullopt;
+    const bool same = symbol->kind == SymbolKind::Template ? symbol->templates.front() == from->first
+                                                           : itself && itself->first == from->first;
+    if (!same) {
         return false;
     }
     for (std::size_t i = 0; i < spec.template_args.size() && i < from->second.size(); ++i) {
@@ -560,13 +572,15 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
     const bool alike = !operands.empty() && std::ranges::all_of(operands, [&](const BExpr& operand) {
         return operand.type == operands.front().type;
     });
-    const auto instance = [&](const std::vector<const BExpr*>& given) -> std::optional<std::vector<TypeRef>> {
+    const auto instance = [&](const std::vector<const BExpr*>& given,
+                              bool takes_list) -> std::optional<std::vector<TypeRef>> {
         for (const ast::FunctionDecl& method : def.methods) {
             const bool enough =
                 given.size() <= method.params.size() &&
                 std::all_of(method.params.begin() + static_cast<std::ptrdiff_t>(given.size()), method.params.end(),
                             [](const ast::Param& p) { return p.default_value != nullptr; });
-            if (method.declarator.name != def.name || !enough) {
+            if (method.declarator.name != def.name || !enough ||
+                (takes_list && method.params.front().type.name != "initializer_list")) {
                 continue;
             }
             if (auto found = deduce_all(t, method, {}, given)) {
@@ -581,7 +595,7 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
         if (const auto list = instantiate_library("initializer_list", {operands.front().type}, spec.range)) {
             BExpr elements;
             elements.type = *list;
-            found = instance({&elements});
+            found = instance({&elements}, true);
         }
         if (!found && is_library_template(id, "array")) {
             const auto count = static_cast<std::int64_t>(operands.size());
@@ -593,7 +607,7 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
         for (const BExpr& operand : operands) {
             given.push_back(&operand);
         }
-        found = instance(given);
+        found = instance(given, false);
     }
     if (!found) {
         ctx_.report(DiagnosticFactory::template_deduction(spec.range, t.name));
@@ -725,20 +739,7 @@ void TemplateEngine::declare_member(std::uint32_t record, const ast::MethodTempl
                              method.decl.declarator.range)) {
         return;
     }
-    // Function and block scopes die with the code being bound (a class template's
-    // parameters live in one): keep their type names in a scope that lasts.
-    for (Scope* scope : ctx_.symbols.snapshot()) {
-        if (scope->kind() == Scope::Kind::Block || scope->kind() == Scope::Kind::Function) {
-            Scope* kept = ctx_.symbols.new_class_scope();
-            for (const auto& [name, symbol] : scope->symbols()) {
-                if (symbol.kind == SymbolKind::Type || symbol.kind == SymbolKind::Template) {
-                    kept->add(name, symbol);
-                }
-            }
-            scope = kept;
-        }
-        info.home.push_back(scope);
-    }
+    info.home = ctx_.symbols.lasting();
     info.library = ctx_.library_depth > 0;
     templates_.push_back(std::move(info));
     const auto id = static_cast<std::uint32_t>(templates_.size() - 1);
@@ -838,6 +839,12 @@ bool TemplateEngine::function_templates_only(const Symbol& symbol) const {
 std::vector<Callee> TemplateEngine::member_candidates(std::uint32_t record, const std::string& name,
                                                       const std::vector<ast::TypeDesc>& explicit_descs,
                                                       const std::vector<BExprPtr>& args, SourceRange range) {
+    return member_candidates(record, name, explicit_descs, pointers(args), range);
+}
+
+std::vector<Callee> TemplateEngine::member_candidates(std::uint32_t record, const std::string& name,
+                                                      const std::vector<ast::TypeDesc>& explicit_descs,
+                                                      const std::vector<const BExpr*>& args, SourceRange range) {
     std::vector<Callee> out;
     const auto* ids = member_templates(record, name);
     if (ids == nullptr) {
@@ -853,7 +860,7 @@ std::vector<Callee> TemplateEngine::member_candidates(std::uint32_t record, cons
     }
     const std::vector<std::uint32_t> candidates = *ids;  // copy: instantiating may add templates
     for (const std::uint32_t id : candidates) {
-        auto type_args = deduce_all(templates_[id], *templates_[id].method, explicit_args, pointers(args));
+        auto type_args = deduce_all(templates_[id], *templates_[id].method, explicit_args, args);
         if (!type_args || unsatisfied(templates_[id], *type_args, range)) {
             continue;
         }

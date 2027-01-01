@@ -2246,6 +2246,114 @@ TEST(Modern, AClassFindsTheTypesOfItsTemplate) {
     EXPECT_EQ(compile_error("int main() { std::vector v; }", cpp17), DiagCode::TemplateDeduction);
 }
 
+TEST(Modern, AMutableFieldChangesInAConstObject) {
+    EXPECT_EQ(printed(R"(
+        class Cell {
+        public:
+            Cell(int n) : value(n), reads(0) {}
+            int get() const { ++reads; return value; }
+            int times() const { return reads; }
+        private:
+            int value;
+            mutable int reads;
+        };
+        struct Box { mutable Cell inside; int n; };
+        int main() {
+            const Cell cell(5);
+            cell.get();
+            std::cout << cell.get() << cell.times();
+            const Box box = {Cell(7), 1};
+            box.inside = Cell(8);
+            std::cout << box.inside.get();
+        })"),
+              "528");
+    EXPECT_EQ(compile_error("struct Box { mutable int a; int b; };\nint main() { const Box box = {1, 2}; box.b = 3; }"),
+              DiagCode::NotAssignable);
+    EXPECT_EQ(compile_error("mutable int n = 5;"), DiagCode::UnsupportedSyntax);
+}
+
+TEST(Modern, AutoReturnsAClass) {
+    EXPECT_EQ(printed(R"(
+        struct Point { int x; int y; };
+        int alive = 0;
+        struct Counted {
+            Counted(int n) : n(n) { ++alive; }
+            Counted(const Counted& o) : n(o.n) { ++alive; }
+            ~Counted() { --alive; }
+            int n;
+        };
+        auto point(int n) { return Point{n, n + 1}; }
+        auto counted(bool first, int n) {
+            if (first) {
+                return Counted(n);
+            }
+            Counted local(2 * n);
+            return local;
+        }
+        auto owner(int n) {
+            auto p = std::make_unique<int>(n);
+            return p;
+        }
+        template <class T>
+        auto both(T a, T b) { return std::pair<T, T>(a, b); }
+        struct Maker {
+            int n;
+            auto make(int k) const { return Point{n, k}; }
+        };
+        int main() {
+            std::cout << point(3).y << " ";
+            auto a = counted(true, 4);
+            const auto b = counted(false, 4);
+            std::cout << a.n << b.n << counted(true, 9).n << alive << " ";
+            std::cout << *owner(7) << both(1, 2).second << both(1.5, 2.5).first << " ";
+            const Maker maker{5};
+            std::cout << maker.make(6).x << maker.make(6).y << " ";
+            auto text = [](const char* s) { return std::string(s) + "!"; };
+            auto twice = [](auto x) { return std::make_pair(x, 2); };
+            std::cout << text("hi") << twice('c').first;
+        })",
+                      standard(Standard::Cpp14)),
+              "4 4893 721.5 56 hi!c");
+}
+
+TEST(Modern, AClassTemplateConvertsFromItsOtherInstances) {
+    EXPECT_EQ(printed(R"(
+        constexpr long common(long a, long b) { return b == 0 ? a : common(b, a % b); }
+        template <long N, long D = 1>
+        struct Ratio {
+            static constexpr long num = N / common(N, D);
+            static constexpr long den = D / common(N, D);
+        };
+        template <class Rep, class Period = Ratio<1>>
+        class Span {
+        public:
+            explicit Span(Rep r) : r_(r) {}
+            template <class R2, class P2>
+            Span(const Span<R2, P2>& o)
+                : r_(static_cast<Rep>(o.count()) * (P2::num * Period::den) / (P2::den * Period::num)) {}
+            Rep count() const { return r_; }
+        private:
+            Rep r_;
+        };
+        template <class R1, class P1, class R2, class P2>
+        auto operator+(const Span<R1, P1>& a, const Span<R2, P2>& b) {
+            using Shared = Span<long, Ratio<common(P1::num, P2::num), P1::den / common(P1::den, P2::den) * P2::den>>;
+            return Shared(Shared(a).count() + Shared(b).count());
+        }
+        using Ms = Span<long, Ratio<1, 1000>>;
+        using Sec = Span<long>;
+        using Min = Span<long, Ratio<60>>;
+        int main() {
+            Ms two = Sec(2);
+            std::cout << two.count() << " " << (Sec(1) + Ms(5)).count() << " " << (Min(1) + Sec(3)).count() << " ";
+            Ms sum = Sec(1) + Min(1);
+            Span<double> exact = Ms(1500);
+            std::cout << sum.count() << " " << exact.count();
+        })",
+                      standard(Standard::Cpp14)),
+              "2000 1005 63 61000 1.5");
+}
+
 TEST(Modern, ProgramsDefineTheirLiterals) {
     EXPECT_EQ(printed(R"(
         struct Km { double n; };
@@ -2268,4 +2376,348 @@ TEST(Modern, ProgramsDefineTheirLiterals) {
         })",
                       standard(Standard::Cpp14)),
               "hi!3");
+}
+
+TEST(Modern, AConstraintInParenthesesCanHold) {
+    EXPECT_EQ(printed(R"(
+        template <class T> requires (sizeof(T) == sizeof(int)) int size(const T&) { return 1; }
+        template <class T> requires (!std::integral<T>) int kind(const T&) { return 2; }
+        template <class T> requires (std::integral<T> || std::floating_point<T>) int number(const T&) { return 3; }
+        template <class T> int after(const T&) requires (std::integral<T> && sizeof(T) > 1) { return 4; }
+        template <class T>
+        struct Box {
+            T value;
+            template <class U> requires (std::integral<U>) int add(U n) { return value + n; }
+            int twice() const requires (std::integral<T>) { return value * 2; }
+        };
+        int main() {
+            std::cout << size(7) << kind(1.5) << number(2) << after(7) << Box<int>{5}.add(4) << Box<int>{3}.twice();
+        })",
+                      standard(Standard::Cpp20)),
+              "123496");
+}
+
+TEST(Modern, AnEnumeratorIsNamedThroughItsNamespace) {
+    const char* ways =
+        "namespace road { enum class Way { Left, Right }; namespace old { enum Side { Near, Far }; } }\n";
+    EXPECT_EQ(printed(std::string(ways) + R"(
+        int main() {
+            road::Way way = road::Way::Right;
+            std::cout << (way == road::Way::Left) << (way == road::Way::Right) << road::old::Side::Far << road::old::Far;
+        })",
+                      standard(Standard::Cpp11)),
+              "0111");
+    EXPECT_EQ(
+        compile_error(std::string(ways) + "int main() { road::Way w = road::Way::Rigth; }", standard(Standard::Cpp11)),
+        DiagCode::NoMember);
+    const auto unknown =
+        run(std::string(ways) + "int main() { int n = road::old::Middle; }", standard(Standard::Cpp11));
+    ASSERT_FALSE(unknown.compiled.diagnostics.empty());
+    EXPECT_EQ(unknown.compiled.diagnostics.front().code, DiagCode::UnknownIdentifier);
+    EXPECT_EQ(std::get<std::string>(unknown.compiled.diagnostics.front().args.front().value), "road::old::Middle");
+}
+
+TEST(Modern, AClassTemplateTakesALambda) {
+    EXPECT_EQ(printed(R"(
+        template <class F>
+        class Finally {
+        public:
+            explicit Finally(F action) : action_(std::move(action)) {}
+            ~Finally() { action_(); }
+        private:
+            F action_;
+        };
+        template <class F> struct Later { F action; void operator()() { action(); } };
+        template <class F> Later<F> later(F action) { return Later<F>{std::move(action)}; }
+        template <class T>
+        void twice(T value) {
+            Finally shown([value] { std::cout << value << ";"; });
+            std::cout << "in ";
+        }
+        int main() {
+            int n = 1;
+            Finally last([&n] { std::cout << "end " << n; });
+            Finally first{later([&] { std::cout << "first "; })};
+            twice(n);
+            twice(2.5);
+            n = 7;
+        })",
+                      standard(Standard::Cpp17)),
+              "in 1;in 2.5;first end 7");
+}
+
+TEST(Modern, SizeofTakesTheNameOfAClass) {
+    EXPECT_EQ(printed(R"(
+        struct Point { int x, y; };
+        namespace shapes { struct Line { Point from, to; }; }
+        template <class T> struct Box { T value; };
+        template <class T> int size() { return static_cast<int>(sizeof(T)); }
+        int main() {
+            Point p = {1, 2};
+            int Box2 = 0;
+            std::cout << sizeof(Point) << sizeof(p) << " " << sizeof(shapes::Line) << " " << sizeof(Box<double>) << " ";
+            std::cout << size<char>() << size<Point>() << " " << (sizeof(std::string) == sizeof(std::string("a")));
+            std::cout << sizeof(Box2) << sizeof p.x;
+        })",
+                      standard(Standard::Cpp11)),
+              "88 16 8 18 144");
+}
+
+TEST(Modern, ADefaultArgumentMeansWhatItMeantWhereItWasWritten) {
+    EXPECT_EQ(printed(R"(
+        namespace shop {
+            enum class Size { small, big };
+            const int price = 7;
+            int cost(int n, Size size = Size::big, int each = price) { return size == Size::big ? n * each : n; }
+            struct Till {
+                static int least() { return 3; }
+                int total(int n, int extra = least()) { return n + extra + price; }
+            };
+        }
+        int main() {
+            int price = 1;
+            shop::Till till;
+            std::cout << shop::cost(2) << " " << shop::cost(2, shop::Size::small) << " " << till.total(price);
+        })",
+                      standard(Standard::Cpp11)),
+              "14 2 11");
+}
+
+TEST(Modern, ADefaultArgumentCanUseTheParametersOfATemplate) {
+    EXPECT_EQ(printed(R"(
+        template <class T> T twice(T a, T b = T()) { return a + a + b; }
+        template <class T, int N> struct Box {
+            T value;
+            T plus(T n = T(), int times = N) { return (value + n) * times; }
+        };
+        int main() {
+            Box<int, 3> box = {4};
+            std::cout << twice(3) << " " << twice(1.5, 0.25) << " " << box.plus() << " " << box.plus(1, 1);
+        })"),
+              "6 3.25 12 5");
+}
+
+TEST(Modern, AQualifiedParameterIsReadWhereTheTemplateIs) {
+    EXPECT_EQ(printed(R"(
+        namespace geo {
+            namespace shapes {
+                template <class T> struct Box { T side; };
+            }
+            template <class T> T area(const shapes::Box<T>& box) { return box.side * box.side; }
+        }
+        int main() {
+            geo::shapes::Box<int> box = {3};
+            std::cout << geo::area(box);
+        })"),
+              "9");
+}
+
+TEST(Modern, AMemberOperatorDoesNotHideTheOnesOutside) {
+    EXPECT_EQ(printed(R"(
+        struct Money {
+            int cents;
+            Money operator-() const { return Money{-cents}; }
+            Money operator*(double times) const { return Money{static_cast<int>(cents * times)}; }
+        };
+        Money operator-(const Money& a, const Money& b) { return Money{a.cents - b.cents}; }
+        Money operator*(const Money& a, const std::string& text) { return Money{a.cents * 1000}; }
+        int main() {
+            Money a{500};
+            Money b{120};
+            std::cout << (a - b).cents << " " << (-a).cents << " " << (b * 0.5).cents << " " << (b * 2).cents << " "
+                      << (b * std::string("x")).cents;
+        })",
+                      standard(Standard::Cpp11)),
+              "380 -500 60 240 120000");
+}
+
+TEST(Modern, AClassWithoutTheBinaryOperatorSaysSo) {
+    EXPECT_EQ(compile_error(R"(
+        struct Money { int cents; Money operator-() const { return Money{-cents}; } };
+        int main() { Money a{5}; a - a; })",
+                            standard(Standard::Cpp11)),
+              DiagCode::NoOperator);
+}
+
+TEST(Modern, AnOperatorCanBeAMemberTemplate) {
+    EXPECT_EQ(printed(R"(
+        class Total {
+        public:
+            Total() : sum_(0), times_(0) {}
+            template <class N> Total& operator+=(N n) {
+                sum_ += n;
+                ++times_;
+                return *this;
+            }
+            template <class N> bool operator==(N n) const { return sum_ == n; }
+            template <class N> double operator[](N n) const { return sum_ * n; }
+            int times() const { return times_; }
+
+        private:
+            double sum_;
+            int times_;
+        };
+        int main() {
+            Total total;
+            (total += 2) += 0.5;
+            std::cout << (total == 2.5) << (total == 2) << " " << total[2] << " " << total.times();
+        })"),
+              "10 5 2");
+}
+
+TEST(Modern, OneConversionOfAClassDoesNotLeadToAnother) {
+    EXPECT_EQ(printed(R"(
+        struct Reading { operator int() const { return 7; } };
+        struct Id { Id(long n) : n(n) {} long n; };
+        int show(const Id& id) { return 1; }
+        int show(long n) { return 2; }
+        int main() { std::cout << show(Reading()) << show(7); })"),
+              "22");
+}
+
+TEST(Modern, ALambdaSeesTheTypesAroundIt) {
+    EXPECT_EQ(printed(R"(
+        template <class T, int N> T scaled(T a) {
+            auto g = [a] {
+                T x = a;
+                return (x + T(1)) * N;
+            };
+            return g();
+        }
+        int main() {
+            using namespace std;
+            struct Local { int n; };
+            using Number = long;
+            enum class Kind { one, two };
+            auto h = [] {
+                Local l{3};
+                Number m = 4;
+                return l.n + m + static_cast<int>(Kind::two);
+            };
+            auto shout = [](auto text) {
+                Number times = 2;
+                while (times-- > 0) {
+                    cout << text;
+                }
+            };
+            cout << scaled<int, 3>(2) << " " << h() << " ";
+            shout("x");
+        })",
+                      standard(Standard::Cpp14)),
+              "9 8 xx");
+}
+
+TEST(Modern, ALambdaCapturesWhatInitializesAnObject) {
+    EXPECT_EQ(printed(R"(
+        struct Guard {
+            explicit Guard(int& n) : n(&n) { ++n; }
+            ~Guard() { --*n; }
+            int* n;
+        };
+        int main() {
+            int held = 0;
+            auto f = [&] {
+                Guard guard(held);
+                std::cout << held;
+            };
+            f();
+            std::cout << held;
+        })",
+                      standard(Standard::Cpp11)),
+              "10");
+}
+
+TEST(Modern, ALambdaEndsWhatItCapturedByCopy) {
+    EXPECT_EQ(printed(R"(
+        struct Loud {
+            int n;
+            explicit Loud(int n) : n(n) { std::cout << "+" << n; }
+            Loud(const Loud& other) : n(other.n + 1) { std::cout << "c" << n; }
+            ~Loud() { std::cout << "-" << n; }
+        };
+        template <class F> void call(F f) { f(1); }
+        int main() {
+            Loud a(1);
+            {
+                auto f = [a] { std::cout << "[" << a.n << "]"; };
+                f();
+            }
+            std::cout << "|";
+            [b = a] { std::cout << "[" << b.n << "]"; }();
+            std::cout << "|";
+            auto g = [&a, c = a](auto by) { std::cout << "[" << a.n + c.n + by << "]"; };
+            call(g);
+            std::cout << "|";
+        })",
+                      standard(Standard::Cpp14)),
+              "+1c2[2]-2|c2[2]-2|c2c3[5]-3|-2-1");
+    EXPECT_EQ(printed(R"(
+        int main() {
+            auto words = std::make_shared<std::string>("hi");
+            {
+                auto f = [words] { std::cout << *words << words.use_count(); };
+                f();
+            }
+            std::cout << words.use_count();
+        })",
+                      standard(Standard::Cpp11)),
+              "hi21");
+}
+
+TEST(Modern, BracesDoNotMakeAListOfWhatAClassHolds) {
+    EXPECT_EQ(printed(R"(
+        template <class T> struct Holder {
+            explicit Holder(T value) : value(value) {}
+            T value;
+        };
+        template <class T> struct Pack {
+            Pack(std::initializer_list<T> list) : size(list.size()) {}
+            explicit Pack(T) : size(-1) {}
+            int size;
+        };
+        int main() {
+            Holder a{5};
+            Holder b(2.5);
+            Pack c{7};
+            Pack d(7);
+            std::cout << a.value + 1 << " " << b.value << " " << c.size << d.size;
+        })",
+                      standard(Standard::Cpp17)),
+              "6 2.5 1-1");
+}
+
+TEST(Modern, ALambdaUsesThePrivateMembersOfItsClass) {
+    EXPECT_EQ(printed(R"(
+        class Base {
+        protected:
+            int kept_ = 4;
+        };
+        class Box : Base {
+            int n_ = 1;
+            int twice() const { return 2 * n_; }
+        public:
+            int by_this() { auto g = [this] { return n_ + kept_; }; return g(); }
+            int by_reference() { int k = 2; auto g = [&] { n_ += k; return this->n_ + twice(); }; return g(); }
+            int of_another() { Box other; auto g = [&other] { return other.n_; }; return g(); }
+            int by_copy() { auto g = [*this] { return n_; }; return g(); }
+            int nested() {
+                auto g = [this](auto x) { auto inner = [this, x] { return n_ + x; }; return inner(); };
+                return g(3);
+            }
+            int local() {
+                struct Reader { int read(const Box& box) { return box.n_; } };
+                return Reader().read(*this);
+            }
+        };
+        int main() {
+            Box a;
+            std::cout << a.by_this() << a.by_reference() << a.of_another() << a.by_copy() << a.nested() << a.local();
+        })",
+                      standard(Standard::Cpp17)),
+              "591363");
+    EXPECT_EQ(compile_error(R"(
+        class Box { int n_ = 1; };
+        int main() { Box b; auto f = [&b] { return b.n_; }; return f(); })",
+                            standard(Standard::Cpp11)),
+              DiagCode::InaccessibleMember);
 }

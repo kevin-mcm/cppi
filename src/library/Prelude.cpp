@@ -301,8 +301,8 @@ constexpr std::string_view kSource = R"cpp(
         }
         return n;
     }
-    template <class T>
-    T accumulate(T* first, T* last, T init) {
+    template <class T, class A>
+    A accumulate(const T* first, const T* last, A init) {
         for (; first != last; ++first) {
             init = init + *first;
         }
@@ -1098,6 +1098,29 @@ constexpr std::string_view kSource = R"cpp(
         return t;
     }
 
+    // --- std::invoke (C++17): up to four arguments, the object included ------------------
+    // __cppi_invoke(f, a...) calls f(a...) and, when f is `&Class::function`, a.f(...) or a->f(...).
+    template <class F>
+    auto invoke(F f) {
+        return __cppi_invoke(f);
+    }
+    template <class F, class A>
+    auto invoke(F f, A&& a) {
+        return __cppi_invoke(f, std::forward<A>(a));
+    }
+    template <class F, class A, class B>
+    auto invoke(F f, A&& a, B&& b) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b));
+    }
+    template <class F, class A, class B, class C>
+    auto invoke(F f, A&& a, B&& b, C&& c) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c));
+    }
+    template <class F, class A, class B, class C, class D>
+    auto invoke(F f, A&& a, B&& b, C&& c, D&& d) {
+        return __cppi_invoke(f, std::forward<A>(a), std::forward<B>(b), std::forward<C>(c), std::forward<D>(d));
+    }
+
     // --- std::function (C++11): up to three arguments ----------------------------------
     // `std::function<int(int)>` is __function<int, int> (the compiler maps the
     // function type). It owns a copy of the callable behind an abstract base,
@@ -1114,13 +1137,13 @@ constexpr std::string_view kSource = R"cpp(
         __callable(const F& f) : __f(f) {}
         R __call(A1 a1, A2 a2, A3 a3) override {
             if constexpr (__cppi_is_same<A1, __tuple_none>()) {
-                return __f();
+                return __cppi_invoke(__f);
             } else if constexpr (__cppi_is_same<A2, __tuple_none>()) {
-                return __f(a1);
+                return __cppi_invoke(__f, a1);
             } else if constexpr (__cppi_is_same<A3, __tuple_none>()) {
-                return __f(a1, a2);
+                return __cppi_invoke(__f, a1, a2);
             } else {
-                return __f(a1, a2, a3);
+                return __cppi_invoke(__f, a1, a2, a3);
             }
         }
         __callable_base<R, A1, A2, A3>* __clone() const override { return new __callable<F, R, A1, A2, A3>(__f); }
@@ -1492,6 +1515,10 @@ constexpr std::string_view kSource = R"cpp(
             }
             return items_.end();
         }
+        const pair<K, V>* find(const K& key) const {
+            int i = lower_bound(key);
+            return count(key) != 0 ? items_.begin() + i : items_.end();
+        }
         int erase(const K& key) {
             int i = lower_bound(key);
             if (i < items_.size() && !(key < items_[i].first)) {
@@ -1587,7 +1614,7 @@ constexpr std::string_view kSource = R"cpp(
         explicit shared_ptr(T* p) : p_(p), count_(new int(1)) {}
         shared_ptr(const shared_ptr<T>& other) : p_(other.p_), count_(other.count_) {
             if (count_ != 0) {
-                ++*count_;
+                __cppi_count_add(count_, 1);
             }
         }
         ~shared_ptr() { drop(); }
@@ -1597,7 +1624,7 @@ constexpr std::string_view kSource = R"cpp(
                 p_ = other.p_;
                 count_ = other.count_;
                 if (count_ != 0) {
-                    ++*count_;
+                    __cppi_count_add(count_, 1);
                 }
             }
             return *this;
@@ -1605,7 +1632,7 @@ constexpr std::string_view kSource = R"cpp(
         T& operator*() const { return *p_; }
         T* operator->() const { return p_; }
         T* get() const { return p_; }
-        int use_count() const { return count_ == 0 ? 0 : *count_; }
+        int use_count() const { return count_ == 0 ? 0 : __cppi_count_add(count_, 0); }
         void reset() {
             drop();
             p_ = 0;
@@ -1615,12 +1642,9 @@ constexpr std::string_view kSource = R"cpp(
 
     private:
         void drop() {
-            if (count_ != 0) {
-                --*count_;
-                if (*count_ == 0) {
-                    delete p_;
-                    delete count_;
-                }
+            if (count_ != 0 && __cppi_count_add(count_, -1) == 0) {
+                delete p_;
+                delete count_;
             }
         }
         T* p_;

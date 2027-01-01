@@ -86,6 +86,11 @@ constexpr MessageEntry kDiagnostics[] = {
     {"no-active-exception", "'throw;' sin ninguna excepción en curso"},
     {"internal-error", "error interno del intérprete ({what}); es un fallo de cppi, no de tu programa"},
     {"assertion-failed", "no se cumple la condición '{condition}' de assert"},
+    {"deadlock", "bloqueo mutuo (deadlock): todos los hilos esperan y ninguno puede seguir"},
+    {"waiting-thread",
+     "el hilo {thread} espera aquí[ a '{name}', que lo tiene el hilo {owner}][ a que termine el hilo {target}][ a que "
+     "alguien avise con '{condition}']"},
+    {"thread-not-joined", "este std::thread se destruye sin join() ni detach()"},
     {"division-by-zero", "comportamiento indefinido: división entre cero"},
     {"integer-overflow", "comportamiento indefinido: el resultado no cabe en '{type}'"},
     {"uninitialized-read", "comportamiento indefinido: se lee una variable que aún no tiene valor[ ('{name}')]"},
@@ -100,6 +105,11 @@ constexpr MessageEntry kDiagnostics[] = {
     {"pure-virtual-call", "comportamiento indefinido: se llama a la función virtual pura '{function}'"},
     {"invalid-pointer", "comportamiento indefinido: acceso con un puntero no válido"},
     {"bad-access", "comportamiento indefinido: se lee un {what} vacío"},
+    {"data-race",
+     "comportamiento indefinido: los hilos {thread} y {other} usan a la vez la misma memoria[ ('{name}')], y uno de "
+     "ellos la cambia (data race)"},
+    {"racing-access", "el hilo {thread} la usa aquí"},
+    {"mutex-not-owned", "comportamiento indefinido: se desbloquea un mutex que este hilo no tiene"},
 };
 
 constexpr MessageEntry kFeatures[] = {

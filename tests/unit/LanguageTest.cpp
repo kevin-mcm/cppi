@@ -686,3 +686,192 @@ TEST(Language, FunctionPointersCanReturnClasses) {
                       standard(Standard::Cpp11)),
               "5 7");
 }
+
+TEST(Language, StaticFunctionsCanReturnClasses) {
+    EXPECT_EQ(printed(R"(
+        struct Length {
+            long n;
+            Length() : n() {}
+            explicit Length(long n) : n(n) {}
+        };
+        struct Clock {
+            static Length now() { return Length(5); }
+            static Length later(int by) { Length sum(now().n + by); return sum; }
+            Length twice(int n) const { return Length(2 * n); }
+        };
+        int main() {
+            Length first = Clock::now();
+            Clock clock;
+            std::cout << first.n << Clock::later(4).n << clock.now().n << clock.twice(3).n;
+        })",
+                      standard(Standard::Cpp98)),
+              "5956");
+}
+
+TEST(Language, AMemberCanInitializeAnObject) {
+    // `Guard guard(held_);` reads like a function that takes some `held_`, but that is no type.
+    EXPECT_EQ(printed(R"(
+        struct Guard {
+            explicit Guard(int& n) : n(&n) { ++n; }
+            ~Guard() { --*n; }
+            int* n;
+        };
+        class Base {
+        public:
+            Base() : held_(0) {}
+            int use() {
+                Guard guard(held_);
+                return held_;
+            }
+        protected:
+            int held_;
+        };
+        class Derived : public Base {
+        public:
+            int twice() {
+                Guard first(held_);
+                Guard second(this->held_);
+                return held_;
+            }
+        };
+        int main() {
+            Derived d;
+            std::cout << d.use() << d.twice() << d.use();
+        })",
+                      standard(Standard::Cpp98)),
+              "121");
+}
+
+TEST(Language, PrivateInheritanceHidesTheBaseOnlyFromOthers) {
+    const std::string classes = R"(
+        class Base {
+        public:
+            Base() : kept(4) {}
+            int open() { return 1; }
+        protected:
+            int kept;
+        };
+        class Box : private Base {
+        public:
+            int all() { return kept + open(); }
+        };
+        class Shared : protected Base {
+        public:
+            int all() { return kept + open(); }
+        };
+        class Inside : public Shared {
+        public:
+            int more() { return kept + 1; }
+        };)";
+    EXPECT_EQ(printed(classes + R"(
+        int main() {
+            Box a;
+            Inside b;
+            std::cout << a.all() << b.all() << b.more();
+        })",
+                      standard(Standard::Cpp98)),
+              "555");
+    EXPECT_EQ(compile_error(classes + "class Under : public Box { public: int f() { return kept; } };"),
+              DiagCode::InaccessibleMember);
+    EXPECT_EQ(compile_error(classes + "int main() { Box a; return a.kept; }"), DiagCode::InaccessibleMember);
+}
+
+TEST(Language, AMemberFunctionCanBePassedOn) {
+    const std::string classes = R"(
+        struct Text {
+            int copies;
+            Text() : copies(0) {}
+            Text(const Text& other) : copies(other.copies + 1) {}
+        };
+        class Counter {
+        public:
+            Counter() : n_(0) {}
+            virtual ~Counter() {}
+            void add(int by) { n_ += by; }
+            int get() const { return n_; }
+            virtual int kind() { return 1; }
+            int copies(Text text) { return text.copies; }
+            static int zero() { return 0; }
+            int n_;
+        private:
+            void clear() { n_ = 0; }
+        };
+        class Twice : public Counter {
+        public:
+            int kind() { return 2; }
+        };
+    )";
+    EXPECT_EQ(printed(classes + R"(
+        int main() {
+            auto add = &Counter::add;
+            auto same = &Counter::add;
+            same = add;
+            Counter c;
+            Twice t;
+            const Counter& seen = c;
+            std::invoke(same, c, 4);
+            std::invoke(&Counter::add, &t, 7);
+            std::cout << std::invoke(&Counter::get, c) << std::invoke(&Counter::get, &seen) << std::invoke(&Counter::get, t);
+            std::cout << std::invoke(&Counter::kind, c) << std::invoke(&Counter::kind, &t) << std::invoke(&Counter::zero);
+            std::function<int(Counter&)> get = &Counter::get;
+            std::function<void(Counter*, int)> more = add;
+            more(&c, 2);
+            Text text;
+            std::cout << ' ' << get(c) << std::invoke(&Counter::copies, c, text);
+            std::invoke(&Counter::add, std::ref(c), 1);
+            std::cout << ' ' << c.get() << std::invoke(&Counter::get, std::make_unique<Counter>());
+        })",
+                      standard(Standard::Cpp17)),
+              "447120 61 70");
+    EXPECT_EQ(compile_error(classes + "int main() { auto f = &Counter::clear; }", standard(Standard::Cpp11)),
+              DiagCode::InaccessibleMember);
+    EXPECT_EQ(compile_error(classes + "int main() { auto f = &Counter::n_; }", standard(Standard::Cpp11)),
+              DiagCode::UnsupportedSyntax);
+    EXPECT_EQ(compile_error("struct A { void f() {} void f(int) {} }; int main() { auto f = &A::f; }",
+                            standard(Standard::Cpp11)),
+              DiagCode::AmbiguousName);
+    // C++ calls it with `.*`, never as a function.
+    EXPECT_EQ(compile_error(classes + "int main() { Counter c; auto f = &Counter::get; return f(c); }",
+                            standard(Standard::Cpp11)),
+              DiagCode::NotCallable);
+    EXPECT_EQ(compile_error(classes + "int main() { Counter c; auto get = &Counter::kind; return (c.*get)(); }",
+                            standard(Standard::Cpp11)),
+              DiagCode::UnsupportedSyntax);
+}
+
+TEST(Language, AStaticFunctionIsAFunctionLikeAnyOther) {
+    const std::string classes = R"(
+        int call(int (*f)(int), int n) { return f(n); }
+        class Tool {
+        public:
+            static int twice(int n) { return n * 2; }
+            int both(int n) { return call(twice, n) + call(half, n); }
+            static int all(int n) { return call(twice, n) + call(&Tool::half, n); }
+        private:
+            static int half(int n) { return n / 2; }
+        };
+    )";
+    EXPECT_EQ(printed(classes + R"(
+        int main() {
+            Tool tool;
+            std::cout << call(Tool::twice, 4) << call(&Tool::twice, 3) << tool.both(4) << Tool::all(2);
+        })",
+                      standard(Standard::Cpp98)),
+              "86105");
+    EXPECT_EQ(compile_error(classes + "int main() { return call(Tool::half, 4); }", standard(Standard::Cpp98)),
+              DiagCode::InaccessibleMember);
+}
+
+TEST(Language, TheLibraryReadsWhatIsConst) {
+    EXPECT_EQ(printed(R"(
+        int total(const std::vector<int>& all) { return std::accumulate(all.begin(), all.end(), 0); }
+        bool has(const std::map<int, int>& ages, int key) { return ages.find(key) != ages.end(); }
+        int main() {
+            std::vector<int> all(3, 2);
+            std::map<int, int> ages;
+            ages[4] = 1;
+            std::cout << total(all) << std::accumulate(all.begin(), all.begin() + 2, 0.5) << has(ages, 4) << has(ages, 5);
+        })",
+                      standard(Standard::Cpp98)),
+              "64.510");
+}

@@ -42,6 +42,27 @@ void SymbolTable::enter_namespace(const std::string& name, SourceRange range) {
     stack_.push_back(existing->scope);
 }
 
+std::vector<Scope*> SymbolTable::lasting() {
+    std::vector<Scope*> chain = stack_;
+    for (Scope*& scope : chain) {
+        if (scope->kind() != Scope::Kind::Block && scope->kind() != Scope::Kind::Function) {
+            continue;
+        }
+        Scope* kept = new_class_scope();
+        for (const auto& [name, symbol] : scope->symbols()) {
+            if (symbol.kind == SymbolKind::Type || symbol.kind == SymbolKind::Template ||
+                symbol.kind == SymbolKind::Constant) {
+                kept->add(name, symbol);
+            }
+        }
+        for (Scope* used : scope->usings()) {
+            kept->add_using(used);
+        }
+        scope = kept;
+    }
+    return chain;
+}
+
 Symbol* SymbolTable::lookup(std::string_view name) {
     for (auto it = stack_.rbegin(); it != stack_.rend(); ++it) {
         if (Symbol* s = find_in(**it, name)) {

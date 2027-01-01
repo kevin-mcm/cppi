@@ -67,6 +67,8 @@ private:
     [[nodiscard]] std::optional<ast::Stmt> convert_function_definition(TSNode node) const;
     /// `template <...>` around a function, class, alias or concept.
     [[nodiscard]] std::optional<ast::Stmt> convert_template(TSNode node) const;
+    /// What a requires-clause asks for, as an expression.
+    [[nodiscard]] ast::Expr convert_clause(TSNode clause) const;
     /// A constraint (`C<T> && D<T>`, `requires ...`) as an expression.
     [[nodiscard]] ast::Expr convert_constraint(TSNode node) const;
     /// A requires-expression.
@@ -88,7 +90,7 @@ private:
 
     // --- Declarations -------------------------------------------------------
     /// The type and specifiers (`const`, `static`...) of declaration `decl`.
-    [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl) const;
+    [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl, bool is_field = false) const;
     /// A type node alone: a name, a template-id, a qualified name, `auto`...
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_node(TSNode type) const;
     /// Fills `out` from a declarator: name, pointers, references, array bounds.

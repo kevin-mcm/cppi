@@ -86,6 +86,11 @@ constexpr MessageEntry kDiagnostics[] = {
     {"no-active-exception", "'throw;' with no exception being handled"},
     {"internal-error", "internal interpreter error ({what}); this is a bug in cppi, not in your program"},
     {"assertion-failed", "the assertion '{condition}' is false"},
+    {"deadlock", "deadlock: every thread is waiting and none can go on"},
+    {"waiting-thread",
+     "thread {thread} waits here[ for '{name}', which thread {owner} holds][ until thread {target} ends][ until "
+     "somebody notifies '{condition}']"},
+    {"thread-not-joined", "this std::thread is destroyed without join() or detach()"},
     {"division-by-zero", "undefined behavior: division by zero"},
     {"integer-overflow", "undefined behavior: the result does not fit in '{type}'"},
     {"uninitialized-read", "undefined behavior: reading a variable that has no value yet[ ('{name}')]"},
@@ -100,6 +105,11 @@ constexpr MessageEntry kDiagnostics[] = {
     {"pure-virtual-call", "undefined behavior: calling the pure virtual function '{function}'"},
     {"invalid-pointer", "undefined behavior: invalid pointer access"},
     {"bad-access", "undefined behavior: reading an empty {what}"},
+    {"data-race",
+     "undefined behavior: threads {thread} and {other} use the same memory[ ('{name}')] at once, and one of them "
+     "changes it (a data race)"},
+    {"racing-access", "thread {thread} uses it here"},
+    {"mutex-not-owned", "undefined behavior: unlocking a mutex that this thread does not hold"},
 };
 
 constexpr MessageEntry kFeatures[] = {

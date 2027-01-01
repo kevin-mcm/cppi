@@ -82,6 +82,9 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::NoActiveException: return "no-active-exception";
         case DiagCode::InternalError: return "internal-error";
         case DiagCode::AssertionFailed: return "assertion-failed";
+        case DiagCode::Deadlock: return "deadlock";
+        case DiagCode::WaitingThread: return "waiting-thread";
+        case DiagCode::ThreadNotJoined: return "thread-not-joined";
         case DiagCode::DivisionByZero: return "division-by-zero";
         case DiagCode::IntegerOverflow: return "integer-overflow";
         case DiagCode::UninitializedRead: return "uninitialized-read";
@@ -96,6 +99,9 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::PureVirtualCall: return "pure-virtual-call";
         case DiagCode::InvalidPointer: return "invalid-pointer";
         case DiagCode::BadAccess: return "bad-access";
+        case DiagCode::DataRace: return "data-race";
+        case DiagCode::RacingAccess: return "racing-access";
+        case DiagCode::MutexNotOwned: return "mutex-not-owned";
     }
     return "unknown";
 }

@@ -100,6 +100,10 @@ private:
     void bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// Adds the evaluation of `value` to `out`.
     static void add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out);
+    /// Where the function being bound builds the record it returns.
+    [[nodiscard]] BExprPtr result_object(SourceRange range) const;
+    /// Returns the record `value`, built where the caller asked for it.
+    void return_record(BExprPtr value, std::size_t mark, SourceRange range, std::vector<BStmt>& out);
     /// Adds the return of `value` (null: none) to `out`; temporaries from `mark` on are destroyed.
     void add_return(BExprPtr value, std::size_t mark, SourceRange range, std::vector<BStmt>& out) const;
     /// `switch`.

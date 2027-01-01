@@ -115,6 +115,11 @@ public:
     std::optional<TypeRef> bind_lambda(const ast::LambdaExpr& lambda, const std::vector<Capture>& captures,
                                        SourceRange range);
 
+    /// The type of `&Class::function`: a class of its own, so the type says which function it is.
+    /// @param function The member function, which is not static.
+    /// @param range    Where the address is taken.
+    TypeRef member_pointer(std::uint32_t function, SourceRange range);
+
     /// Creates a function entry (FunctionInfo + empty BoundFunction).
     std::uint32_t add_function(FunctionInfo info);
     /// The body of a defaulted operator== or operator<=> (C++20), written as
@@ -194,6 +199,12 @@ private:
     // Records
     /// Places the fields, bases and object headers of `record`.
     void layout_record(std::uint32_t record);
+    /// Declares the destructor that a class without one needs, because of what it holds or of its bases.
+    /// @param record The class.
+    /// @param name   Its name, without `~`.
+    /// @param range  Where the class is written.
+    /// @return The function, whose body is still to be defined; nullopt if the class needs none.
+    std::optional<std::uint32_t> declare_destructor(std::uint32_t record, const std::string& name, SourceRange range);
     /// Whether an argument of `T x(args);` can be the type of a parameter instead.
     [[nodiscard]] bool names_type(const ast::Expr& e) const;
     /// Whether `e` in `T(e)` can be the name of a parameter of type T: `a`, `a[3]`, `f(int)`.
@@ -246,6 +257,8 @@ private:
     AnalysisContext& ctx_;
     /// See global_cleanup().
     std::vector<BStmt> global_cleanup_;
+    /// See member_pointer(): by function.
+    std::map<std::uint32_t, TypeRef> member_pointers_;
     /// What gives their values to the static constants of class template instances.
     std::vector<BStmt> template_constants_;
     /// Static data members, by symbol.
