@@ -73,6 +73,9 @@ inline constexpr std::array<FeatureRow, kFeatureCount> kFeatureTable{{
     {Feature::Consteval, "consteval", Standard::Cpp20},
     {Feature::LambdaCopiesThis, "lambda-copies-this", Standard::Cpp17},
     {Feature::MultidimensionalSubscript, "multidimensional-subscript", Standard::Cpp23},
+    {Feature::VariadicMacros, "variadic-macros", Standard::Cpp11},
+    {Feature::VaOpt, "va-opt", Standard::Cpp20},
+    {Feature::Elifdef, "elifdef", Standard::Cpp23},
 }};
 
 /// True if row i describes Feature i, for every row.

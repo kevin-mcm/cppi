@@ -17,7 +17,6 @@ using detail::DiagnosticFactory;
 bool FeatureGate::is_implemented(Feature feature) noexcept {
     switch (feature) {
         case Feature::Strings:
-        case Feature::Preprocessor:
         case Feature::Coroutines:
         case Feature::Modules: return false;
         default: return true;

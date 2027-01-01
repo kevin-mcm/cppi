@@ -8,11 +8,11 @@
 
 #include "sema/ExpressionBinder.hpp"
 #include "sema/LvalueCloner.hpp"
-#include "sema/NameSuggester.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/NameSuggester.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -21,6 +21,7 @@
 namespace cppi::sema {
 
 using detail::DiagnosticFactory;
+using detail::NameSuggester;
 
 namespace {
 

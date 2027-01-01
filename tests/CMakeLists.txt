@@ -11,6 +11,7 @@ add_executable(
   unit/FeaturesTest.cpp
   unit/HostRegistryTest.cpp
   unit/ParserTest.cpp
+  unit/PreprocessorTest.cpp
   unit/CompileTest.cpp
   unit/VmTest.cpp
   unit/LanguageTest.cpp

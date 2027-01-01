@@ -1025,6 +1025,24 @@ void Vm::write(std::string_view text) {
     }
 }
 
+std::optional<std::string> Vm::pop_string() {
+    std::int64_t p = pop();
+    std::string text;
+    for (std::size_t i = 0; i < 1U << 16; ++i) {
+        std::int64_t c = 0;
+        if (const auto f = memory_.load(p, c); f != Memory::Fault::None) {
+            fault(f, p);
+            return std::nullopt;
+        }
+        if (c == 0) {
+            break;
+        }
+        text.push_back(static_cast<char>(c));
+        p = PackedPointer::with_address(p, PackedPointer::address(p) + 1);
+    }
+    return text;
+}
+
 void Vm::intrinsic(const Instruction& ins) {
     switch (static_cast<sema::Intrinsic>(ins.operand)) {
         case sema::Intrinsic::WriteLong: write(std::to_string(pop())); break;
@@ -1035,24 +1053,11 @@ void Vm::intrinsic(const Instruction& ins) {
             write(std::string_view(&c, 1));
             break;
         }
-        case sema::Intrinsic::WriteString: {
-            std::int64_t p = pop();
-            std::string text;
-            for (std::size_t i = 0; i < 1U << 16; ++i) {
-                std::int64_t c = 0;
-                if (const auto f = memory_.load(p, c); f != Memory::Fault::None) {
-                    fault(f, p);
-                    return;
-                }
-                if (c == 0) {
-                    break;
-                }
-                text.push_back(static_cast<char>(c));
-                p = PackedPointer::with_address(p, PackedPointer::address(p) + 1);
+        case sema::Intrinsic::WriteString:
+            if (const auto text = pop_string()) {
+                write(*text);
             }
-            write(text);
             break;
-        }
         case sema::Intrinsic::CheckIndex: {
             const std::int64_t size = pop();
             const std::int64_t index = pop();
@@ -1072,6 +1077,13 @@ void Vm::intrinsic(const Instruction& ins) {
                 fail(DiagnosticFactory::undefined_behavior(DiagCode::BadAccess, here(), {{"what", "std::expected"}}));
             }
             break;
+        case sema::Intrinsic::Assert: {
+            const auto condition = pop_string();
+            if (pop() == 0 && condition) {
+                fail(DiagnosticFactory::assertion_failed(here(), *condition));
+            }
+            break;
+        }
         case sema::Intrinsic::Count: break;
     }
 }

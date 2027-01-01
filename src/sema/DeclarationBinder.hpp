@@ -246,6 +246,8 @@ private:
     /// The player's `main`, if declared.
     std::optional<std::uint32_t> main_;
     bool deduce_next_ = false;  ///< the next define_body deduces its return type
+    /// Hidden variables declared so far: each structured binding has its own, even two that a macro wrote.
+    std::uint32_t hidden_variables_ = 0;
     /// Bodies written for defaulted comparisons (kept: the bound tree points into them).
     std::deque<std::vector<ast::Stmt>> synthesized_;
     const std::vector<TypeRef>* generic_autos_ = nullptr;  ///< types for `auto` parameters being resolved

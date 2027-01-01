@@ -147,11 +147,13 @@ TEST(Compile, FeatureGatingExplainsWhyCodeIsRejected) {
     }
     {
         SCOPED_TRACE("allowed but not implemented yet");
-        Fixture f;
-        const auto result = f.compile("#define LIMIT 3\n");
+        Options options;
+        options.standard = Standard::Cpp20;
+        Fixture f(options);
+        const auto result = f.compile("int next() { co_yield 1; }");
         const auto& d = only(result);
         EXPECT_EQ(d.code, DiagCode::FeatureNotImplemented);
-        EXPECT_EQ(d.arg_text("feature"), "preprocessor");
+        EXPECT_EQ(d.arg_text("feature"), "coroutines");
     }
     {
         SCOPED_TRACE("the game can lock even function calls");

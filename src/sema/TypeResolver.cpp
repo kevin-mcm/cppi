@@ -7,15 +7,16 @@
 #include "sema/TypeResolver.hpp"
 
 #include "sema/ExpressionBinder.hpp"
-#include "sema/NameSuggester.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/NameSuggester.hpp"
 
 #include <string_view>
 
 namespace cppi::sema {
 
 using detail::DiagnosticFactory;
+using detail::NameSuggester;
 
 std::optional<TypeRef> TypeResolver::builtin(const std::string& name) const {
     if (name == "bool") return TypeTable::kBool;

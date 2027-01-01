@@ -10,7 +10,6 @@
 #include "sema/CaptureAnalysis.hpp"
 #include "sema/DeclarationBinder.hpp"
 #include "sema/InitializerBinder.hpp"
-#include "sema/NameSuggester.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
 #include "sema/PendingBodies.hpp"
@@ -19,6 +18,7 @@
 #include "sema/TypeResolver.hpp"
 #include "support/CheckedArithmetic.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/NameSuggester.hpp"
 #include "support/Overloaded.hpp"
 
 #include <algorithm>
@@ -31,6 +31,7 @@
 namespace cppi::sema {
 
 using detail::DiagnosticFactory;
+using detail::NameSuggester;
 
 namespace {
 

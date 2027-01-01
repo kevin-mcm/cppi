@@ -109,6 +109,8 @@ private:
     void call_host(const Instruction& ins);
     /// Runs a native helper of the standard library prelude.
     void intrinsic(const Instruction& ins);
+    /// Pops a pointer and reads the C string there; nullopt if it is not valid, once reported.
+    [[nodiscard]] std::optional<std::string> pop_string();
     /// Appends `text` to the output and notifies the observer.
     void write(std::string_view text);
     /// Calls player function `function` with `argc` arguments from the stack.

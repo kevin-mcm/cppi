@@ -48,6 +48,48 @@ Diagnostic DiagnosticFactory::nesting_too_deep(SourceRange range, std::uint32_t 
     return make(DiagCode::NestingTooDeep, range, {{"limit", std::int64_t{limit}}});
 }
 
+Diagnostic DiagnosticFactory::unknown_directive(SourceRange range, const std::string& name,
+                                                const std::optional<std::string>& suggestion) {
+    return make(DiagCode::UnknownDirective, range, name_with_suggestion(name, suggestion));
+}
+
+Diagnostic DiagnosticFactory::invalid_directive(SourceRange range, std::string_view directive) {
+    return make(DiagCode::InvalidDirective, range, {{"directive", std::string(directive)}});
+}
+
+Diagnostic DiagnosticFactory::unterminated_conditional(SourceRange range, std::string_view directive) {
+    return make(DiagCode::UnterminatedConditional, range, {{"directive", std::string(directive)}});
+}
+
+Diagnostic DiagnosticFactory::unmatched_directive(SourceRange range, std::string_view directive) {
+    return make(DiagCode::UnmatchedDirective, range, {{"directive", std::string(directive)}});
+}
+
+Diagnostic DiagnosticFactory::unclosed_macro_call(SourceRange range, std::string_view macro) {
+    return make(DiagCode::UnclosedMacroCall, range, {{"macro", std::string(macro)}});
+}
+
+Diagnostic DiagnosticFactory::directive_message(SourceRange range, std::string_view message, Severity severity) {
+    std::vector<DiagArg> args;
+    if (!message.empty()) {
+        args.push_back({"message", std::string(message)});
+    }
+    return make(DiagCode::DirectiveMessage, range, std::move(args), severity);
+}
+
+Diagnostic DiagnosticFactory::invalid_paste(SourceRange range, std::string_view left, std::string_view right) {
+    return make(DiagCode::InvalidPaste, range, {{"left", std::string(left)}, {"right", std::string(right)}});
+}
+
+Diagnostic DiagnosticFactory::expansion_too_large(SourceRange range, std::uint32_t limit) {
+    return make(DiagCode::ExpansionTooLarge, range, {{"limit", std::int64_t{limit}}});
+}
+
+Diagnostic DiagnosticFactory::expanded_from(SourceRange range, std::string_view macro, std::string_view text) {
+    return make(DiagCode::ExpandedFrom, range, {{"macro", std::string(macro)}, {"text", std::string(text)}},
+                Severity::Note);
+}
+
 Diagnostic DiagnosticFactory::unknown_function(SourceRange range, const std::string& name,
                                                const std::optional<std::string>& suggestion) {
     return make(DiagCode::UnknownFunction, range, name_with_suggestion(name, suggestion));
@@ -339,6 +381,10 @@ Diagnostic DiagnosticFactory::constraints_not_satisfied(SourceRange range, std::
 
 Diagnostic DiagnosticFactory::no_active_exception(SourceRange range) {
     return make(DiagCode::NoActiveException, range);
+}
+
+Diagnostic DiagnosticFactory::assertion_failed(SourceRange range, std::string_view condition) {
+    return make(DiagCode::AssertionFailed, range, {{"condition", std::string(condition)}});
 }
 
 Diagnostic DiagnosticFactory::internal_error(SourceRange range, std::string_view what) {

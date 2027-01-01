@@ -10,13 +10,13 @@
 #include "sema/InitializerBinder.hpp"
 #include "sema/Intrinsics.hpp"
 #include "sema/LvalueCloner.hpp"
-#include "sema/NameSuggester.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
 #include "sema/PendingBodies.hpp"
 #include "sema/StatementBinder.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/NameSuggester.hpp"
 #include "support/Overloaded.hpp"
 
 #include <algorithm>
@@ -26,6 +26,7 @@
 namespace cppi::sema {
 
 using detail::DiagnosticFactory;
+using detail::NameSuggester;
 
 namespace {
 
@@ -110,10 +111,8 @@ bool DeclarationBinder::declare_variable(const ast::TypeSpec& spec, const ast::V
                                          std::vector<BStmt>*& out, BExprPtr loop_element) {
     TypeTable& types = ctx_.types;
     // `auto [x, y] = e;` declares a hidden variable holding e; x and y refer into it.
-    const std::string hidden = var.declarator.bindings.empty()
-                                   ? std::string()
-                                   : "__binding@" + std::to_string(var.declarator.range.begin.line) + ":" +
-                                         std::to_string(var.declarator.range.begin.column);
+    const std::string hidden =
+        var.declarator.bindings.empty() ? std::string() : "__binding@" + std::to_string(++hidden_variables_);
     const std::string& name = var.declarator.bindings.empty() ? var.declarator.name : hidden;
     // Temporaries of the initializer die at the end of the declaration.
     const std::size_t temps_mark = ctx_.fn->temporaries.size();

@@ -29,6 +29,7 @@ enum class Intrinsic : std::uint8_t {
     BadExpectedAccess,  ///< void __cppi_bad_expected_access(bool ok): reading the value of a std::expected holding an
                         ///< error
     Caught,             ///< pointer to the exception being handled (typed by the catch clause)
+    Assert,             ///< void __cppi_assert(bool ok, const char* condition): what `assert` becomes
     Count,              ///< number of intrinsics
 };
 
@@ -60,6 +61,9 @@ public:
             case Intrinsic::BadExpectedAccess:
                 return {"__cppi_bad_expected_access", TypeTable::kVoid, {TypeTable::kBool}};
             case Intrinsic::Caught: return {"__cppi_caught", TypeTable::kVoid, {}};
+            case Intrinsic::Assert:
+                return {
+                    "__cppi_assert", TypeTable::kVoid, {TypeTable::kBool, types.pointer_to(TypeTable::kChar, true)}};
             case Intrinsic::Count: break;
         }
         return {};

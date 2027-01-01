@@ -156,9 +156,6 @@ private:
     [[nodiscard]] std::string_view text(TSNode node) const noexcept;
     /// The text of `node`'s `operator` field ("" if none).
     [[nodiscard]] std::string_view operator_of(TSNode node) const noexcept;
-    /// The characters of a string or character literal body, with escape
-    /// sequences resolved; nullopt for an invalid escape.
-    [[nodiscard]] static std::optional<std::string> decode_escapes(std::string_view body);
 
     /// The source text.
     std::string_view source_;

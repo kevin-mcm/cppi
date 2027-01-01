@@ -15,6 +15,15 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::SyntaxError: return "syntax-error";
         case DiagCode::MissingToken: return "missing-token";
         case DiagCode::NestingTooDeep: return "nesting-too-deep";
+        case DiagCode::UnknownDirective: return "unknown-directive";
+        case DiagCode::InvalidDirective: return "invalid-directive";
+        case DiagCode::UnterminatedConditional: return "unterminated-conditional";
+        case DiagCode::UnmatchedDirective: return "unmatched-directive";
+        case DiagCode::UnclosedMacroCall: return "unclosed-macro-call";
+        case DiagCode::DirectiveMessage: return "directive-message";
+        case DiagCode::InvalidPaste: return "invalid-paste";
+        case DiagCode::ExpansionTooLarge: return "expansion-too-large";
+        case DiagCode::ExpandedFrom: return "expanded-from";
         case DiagCode::UnknownFunction: return "unknown-function";
         case DiagCode::UnknownIdentifier: return "unknown-identifier";
         case DiagCode::ArgumentCountMismatch: return "argument-count-mismatch";
@@ -72,6 +81,7 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::ExceptionDuringUnwind: return "exception-during-unwind";
         case DiagCode::NoActiveException: return "no-active-exception";
         case DiagCode::InternalError: return "internal-error";
+        case DiagCode::AssertionFailed: return "assertion-failed";
         case DiagCode::DivisionByZero: return "division-by-zero";
         case DiagCode::IntegerOverflow: return "integer-overflow";
         case DiagCode::UninitializedRead: return "uninitialized-read";

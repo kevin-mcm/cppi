@@ -17,6 +17,15 @@ constexpr MessageEntry kDiagnostics[] = {
     {"missing-token", "falta '{token}' aquí"},
     {"missing-token-at-line-end", "falta '{token}' al final de la línea {line}"},
     {"nesting-too-deep", "las expresiones están anidadas en más de {limit} niveles"},
+    {"unknown-directive", "'#{name}' no es una directiva del preprocesador"},
+    {"invalid-directive", "falta algo o hay algo fuera de lugar en este '#{directive}'"},
+    {"unterminated-conditional", "a este '#{directive}' le falta su '#endif'"},
+    {"unmatched-directive", "este '#{directive}' no corresponde a ningún '#if' abierto"},
+    {"unclosed-macro-call", "falta el ')' que cierra la macro '{macro}'"},
+    {"directive-message", "mensaje del programa[: {message}]"},
+    {"invalid-paste", "'{left}' y '{right}' no se pueden unir con ##"},
+    {"expansion-too-large", "las macros del programa escriben más de {limit} piezas de código"},
+    {"expanded-from", "'{macro}' se convierte en: {text}"},
     {"unknown-function", "no existe ninguna función llamada '{name}'"},
     {"unknown-identifier", "'{name}' no ha sido declarado"},
     {"argument-count-mismatch", "'{function}' recibe {expected} argumento(s), pero se pasaron {actual}"},
@@ -76,6 +85,7 @@ constexpr MessageEntry kDiagnostics[] = {
     {"exception-during-unwind", "se lanzó una excepción de tipo '{type}' mientras se manejaba otra"},
     {"no-active-exception", "'throw;' sin ninguna excepción en curso"},
     {"internal-error", "error interno del intérprete ({what}); es un fallo de cppi, no de tu programa"},
+    {"assertion-failed", "no se cumple la condición '{condition}' de assert"},
     {"division-by-zero", "comportamiento indefinido: división entre cero"},
     {"integer-overflow", "comportamiento indefinido: el resultado no cabe en '{type}'"},
     {"uninitialized-read", "comportamiento indefinido: se lee una variable que aún no tiene valor[ ('{name}')]"},
@@ -135,6 +145,9 @@ constexpr MessageEntry kFeatures[] = {
     {"consteval", "las funciones consteval"},
     {"lambda-copies-this", "capturar una copia del objeto con [*this]"},
     {"multidimensional-subscript", "un operator[] con varios parámetros, como en m[2, 3]"},
+    {"variadic-macros", "las macros con cualquier número de argumentos (...)"},
+    {"va-opt", "__VA_OPT__ en una macro"},
+    {"elifdef", "#elifdef y #elifndef"},
 };
 
 constexpr MessageEntry kUi[] = {

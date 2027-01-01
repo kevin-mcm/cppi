@@ -10,6 +10,7 @@
 /// @date 2026-10-08
 
 #include "parse/ParseResult.hpp"
+#include "parse/SourceMap.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -40,7 +41,10 @@ public:
 
     /// Parses player code in "script mode": a sequence of top-level
     /// statements (see docs/adr/0006-script-mode.md).
-    [[nodiscard]] ParseResult parse(std::string_view source);
+    /// @param source The code, after the preprocessor.
+    /// @param map Where its macros come from: everything in the result is
+    ///        about the program as the player wrote it.
+    [[nodiscard]] ParseResult parse(std::string_view source, const SourceMap& map = {});
 
     /// Cap on reported syntax errors, to avoid flooding beginners.
     static constexpr std::size_t kMaxSyntaxErrors = 10;
@@ -89,6 +93,8 @@ private:
     };
     /// The tree-sitter parser.
     std::unique_ptr<TSParser, Deleter> parser_;
+    /// Where the macros of the current program come from; null if it has none.
+    const SourceMap* map_ = nullptr;
     /// Bytes re-parses may still read for the current program (see kRepairBudget).
     std::size_t repair_budget_ = 0;
 };

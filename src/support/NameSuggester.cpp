@@ -4,12 +4,12 @@
 /// @author kevin-mcm <kevincardenasmiranda9@gmail.com>
 /// @date 2026-10-08
 
-#include "sema/NameSuggester.hpp"
+#include "support/NameSuggester.hpp"
 
 #include <algorithm>
 #include <utility>
 
-namespace cppi::sema {
+namespace cppi::detail {
 
 std::optional<std::string> NameSuggester::closest(std::string_view name, const std::vector<std::string>& candidates) {
     const std::size_t limit = name.size() <= 3 ? 1 : 2;
@@ -45,4 +45,4 @@ std::size_t NameSuggester::edit_distance(std::string_view a, std::string_view b)
     return prev[b.size()];
 }
 
-}  // namespace cppi::sema
+}  // namespace cppi::detail

@@ -1,0 +1,18 @@
+Mundo inicial:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Mundo final:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  . . . @ "
+
+Resultado: completado
+Operaciones: 70 / 10000
+Heno: 3
+Posición: (3, 0)

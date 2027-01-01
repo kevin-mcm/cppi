@@ -105,6 +105,9 @@ enum class Feature : std::uint8_t {
     Consteval,                  ///< C++20: `consteval int sq(int x)`, evaluated at compile time
     LambdaCopiesThis,           ///< C++17: `[*this]`, a lambda holding a copy of the object
     MultidimensionalSubscript,  ///< C++23: `m[2, 3]`, an `operator[]` with any number of parameters
+    VariadicMacros,             ///< C++11: `#define LOG(...)` and `__VA_ARGS__`
+    VaOpt,                      ///< C++20: `__VA_OPT__`
+    Elifdef,                    ///< C++23: `#elifdef` and `#elifndef`
 
     Count  // must stay last
 };

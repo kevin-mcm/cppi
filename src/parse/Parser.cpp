@@ -49,9 +49,20 @@ Parser::Parser() : parser_(ts_parser_new()) {
 
 Parser::~Parser() = default;
 
-ParseResult Parser::parse(std::string_view source) {
+ParseResult Parser::parse(std::string_view source, const SourceMap& map) {
     repair_budget_ = kRepairBudget;
-    return parse_repairing(source, 0);
+    map_ = map.empty() ? nullptr : &map;
+    ParseResult result = parse_repairing(source, 0);
+    map_ = nullptr;
+    for (Diagnostic& d : result.diagnostics) {
+        d.range = map.original(d.range);
+        for (DiagArg& arg : d.args) {
+            if (arg.name == "line") {  // the line whose end a token is missing from
+                arg.value = std::int64_t{d.range.begin.line};
+            }
+        }
+    }
+    return result;
 }
 
 ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool convert) {
@@ -64,6 +75,7 @@ ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool
     if (!ts_node_has_error(root)) {
         SyntaxChecker(result.diagnostics, kMaxSyntaxErrors).check(root);
         if (result.diagnostics.empty() && convert) {
+            const MapScope places(map_);
             result.unit = TreeConverter(source).convert_unit(root);
         }
         return result;
@@ -149,6 +161,7 @@ ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool
     if (!result.diagnostics.empty() || !convert) {
         return result;
     }
+    const MapScope places(map_);
     const TreeConverter top(source);
     const TreeConverter inner(wrapped);
     for (const Item& item : items) {

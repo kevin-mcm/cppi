@@ -9,9 +9,13 @@
 #include "codegen/CodeGenerator.hpp"
 #include "library/Prelude.hpp"
 #include "parse/Parser.hpp"
+#include "parse/Preprocessor.hpp"
 #include "sema/Analyzer.hpp"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
+#include <vector>
 
 namespace cppi::detail {
 
@@ -22,15 +26,24 @@ CompilerOutput CompilerPipeline::compile(std::string_view source) const {
     thread_local const parse::ParseResult prelude = parser.parse(library::Prelude::source());
 
     CompilerOutput output;
-    auto parsed = parser.parse(source);
+    const auto prepared = parse::Preprocessor(options_).process(source);
+    output.diagnostics = prepared.diagnostics;  // warnings travel with a successful compile too
+    if (!prepared.ok()) {
+        return output;
+    }
+    const auto report = [&](std::vector<Diagnostic> found) {
+        prepared.map.explain(found, source, prepared.text);
+        std::ranges::move(found, std::back_inserter(output.diagnostics));
+    };
+    auto parsed = parser.parse(prepared.text, prepared.map);
     if (!parsed.ok()) {
-        output.diagnostics = std::move(parsed.diagnostics);
+        report(std::move(parsed.diagnostics));
         return output;
     }
 
     auto analysis = sema::Analyzer(*host_, options_).analyze(parsed.unit, prelude.ok() ? &prelude.unit : nullptr);
     const bool has_errors = analysis.has_errors();
-    output.diagnostics = std::move(analysis.diagnostics);  // warnings travel with a successful compile too
+    report(std::move(analysis.diagnostics));
     if (has_errors) {
         return output;
     }
