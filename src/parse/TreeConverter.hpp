@@ -142,6 +142,8 @@ private:
     [[nodiscard]] ast::Expr convert_number(TSNode node) const;
     /// A number literal from its spelling: integer or floating point.
     [[nodiscard]] ast::Expr convert_number_text(std::string_view spelling, SourceRange range) const;
+    /// A literal with the suffix of a program or of the library: `100ms`, `"text"s`.
+    [[nodiscard]] ast::Expr convert_user_literal(TSNode node) const;
     /// A call expression.
     [[nodiscard]] ast::Expr convert_call(TSNode node) const;
     /// An identifier, possibly qualified (`Color::Red`).

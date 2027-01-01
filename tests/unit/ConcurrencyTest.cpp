@@ -370,6 +370,33 @@ TEST(Concurrency, Durations) {
               "1500 1 2000 3500 2005 110 1.5 2 3600 1510 3020");
 }
 
+TEST(Concurrency, EachLiteralOfTimeHasItsUnit) {
+    EXPECT_EQ(printed(R"(#include <chrono>
+        using namespace std::chrono_literals;
+        int main() {
+            std::cout << (1h == 60min) << (1min == 60s) << (1s == 1000ms) << (1ms == 1000us) << (1us == 1000ns);
+            std::cout << (1'000us == 1ms) << (0.5s == 500ms) << (1.5us == 1500ns) << (1e3us == 1ms);
+            std::cout << " " << std::chrono::nanoseconds(3us).count();
+        })",
+                      standard(Standard::Cpp14)),
+              "111111111 3000");
+}
+
+TEST(Concurrency, LiteralsOfTimeAndTextGoTogether) {
+    const auto cpp14 = standard(Standard::Cpp14);
+    const std::string uses = "std::cout << (2s).count() << \"hen\"s.size();\n}";
+    EXPECT_EQ(printed("int main() {\nusing namespace std::literals;\n" + uses, cpp14), "23");
+    EXPECT_EQ(printed("using namespace std;\nint main() {\n" + uses, cpp14), "23");
+    EXPECT_EQ(
+        printed("using namespace std::string_literals;\nusing namespace std::chrono_literals;\nint main() {\n" + uses,
+                cpp14),
+        "23");
+    EXPECT_EQ(
+        printed("using namespace std::string_literals;\nint main() {\nusing namespace std::chrono_literals;\n" + uses,
+                cpp14),
+        "23");
+}
+
 // =============================================================================
 // Locks
 // =============================================================================
@@ -783,6 +810,17 @@ TEST(Concurrency, AClassGuardsItsData) {
               "110");
 }
 
+TEST(Concurrency, AnyNameOfTheThreadsLoadsTheirLibrary) {
+    const auto cpp14 = standard(Standard::Cpp14);
+    EXPECT_EQ(printed("using namespace std::chrono_literals;\nauto t = 100ms;\nstd::cout << t.count();", cpp14), "100");
+    EXPECT_EQ(printed("using namespace std::literals;\nstd::cout << (2s).count() << (1'000us).count();", cpp14),
+              "21000");
+    EXPECT_EQ(printed("using namespace std;\ncout << (1.5h).count() << (3min).count();", cpp14), "1.53");
+    EXPECT_EQ(printed("std::cout << std::milli::den;", cpp14), "1000");
+    EXPECT_EQ(printed("std::condition_variable_any bell;\nbell.notify_all();\nstd::cout << 1;", cpp14), "1");
+    EXPECT_EQ(printed("std::defer_lock_t later;\nstd::cout << 1;", cpp14), "1");
+}
+
 TEST(Concurrency, LoadingTheThreadsCostsNothing) {
     const std::string program = "int main() { int n = 1; n += 2; return n; }";
     const auto without = run(program, kCpp20);
@@ -790,6 +828,38 @@ TEST(Concurrency, LoadingTheThreadsCostsNothing) {
     EXPECT_EQ(with.result.operations, without.result.operations);
     const auto ratio = run("int main() { return std::chrono::duration<int, std::ratio<1, 50>>(1).count(); }", kCpp20);
     EXPECT_LT(ratio.result.operations, 12U);
+}
+
+TEST(Concurrency, TheDebuggerFollowsTheThreads) {
+    const cppi::Interpreter interpreter(cppi::HostRegistry{}, kCpp11);
+    const auto compiled = interpreter.compile(
+        "#include <thread>\n"
+        "int total = 0;\n"
+        "void work(int n) {\n"
+        "    int twice = n * 2;\n"
+        "    total = twice;\n"
+        "}\n"
+        "int main() {\n"
+        "    std::thread t(work, 21);\n"
+        "    t.join();\n"
+        "    return total;\n"
+        "}\n");
+    CPPI_REQUIRE(compiled.program);
+    auto execution = interpreter.start(*compiled.program);
+    execution.set_breakpoint(5);
+    EXPECT_EQ(execution.run().status, cppi::RunStatus::Paused);
+    const auto stack = execution.call_stack();
+    CPPI_REQUIRE(stack.size() == 1);  // that of the thread: what started it is of the library
+    EXPECT_EQ(stack.front().function, "work");
+    CPPI_REQUIRE(stack.front().locals.size() == 2);
+    EXPECT_EQ(stack.front().locals[1].name, "twice");
+    EXPECT_EQ(stack.front().locals[1].value, "42");
+    execution.step_line();  // the end of the function
+    execution.step_line();  // and main, which waited in join()
+    EXPECT_EQ(execution.current_location().begin.line, 10U);
+    CPPI_REQUIRE(!execution.call_stack().empty());
+    EXPECT_EQ(execution.call_stack().front().function, "main");
+    EXPECT_EQ(execution.run().status, cppi::RunStatus::Completed);
 }
 
 TEST(Concurrency, WhatIsProtectedIsNotARace) {

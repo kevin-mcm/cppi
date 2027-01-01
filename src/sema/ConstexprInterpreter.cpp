@@ -6,6 +6,7 @@
 
 #include "sema/ConstexprInterpreter.hpp"
 
+#include "sema/Intrinsics.hpp"
 #include "support/Overloaded.hpp"
 
 #include <bit>
@@ -279,6 +280,12 @@ std::optional<std::int64_t> ConstexprInterpreter::effect(const BExpr& expr, Cons
             return std::nullopt;
         }
         return value(*comma->rhs, frame);
+    }
+    if (const auto* intrinsic = std::get_if<BIntrinsic>(&expr.node)) {
+        // An `assert` that holds does nothing; any other operation needs the program to run.
+        const bool holds = intrinsic->which == static_cast<std::uint8_t>(Intrinsic::Assert) &&
+                           value(*intrinsic->args.front(), frame).value_or(0) != 0;
+        return holds ? std::optional<std::int64_t>(0) : std::nullopt;
     }
     if (const auto* assign = std::get_if<BAssign>(&expr.node)) {
         if (assign->record_cells != 0 || assign->kind == ScalarKind::Pointer) {

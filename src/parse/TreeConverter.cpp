@@ -13,6 +13,7 @@
 #include "parse/TreeSitterUtils.hpp"
 #include "support/NumberFormat.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -66,6 +67,29 @@ bool has_child_kind(TSNode node, std::string_view kind) noexcept {
         }
     }
     return false;
+}
+
+/// Where the number that `spelling` begins with ends: 3 in `100us`, 4 in `0x1F_km`.
+std::size_t end_of_number(std::string_view spelling) noexcept {
+    const auto is = [](char c, std::string_view any) { return any.find(c) != std::string_view::npos; };
+    constexpr std::string_view kDigits = "0123456789";
+    const bool hex = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "xX");
+    const bool binary = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "bB");
+    std::size_t i = hex || binary ? 2 : 0;
+    while (i < spelling.size()) {
+        if (is(spelling[i], hex ? "pP" : "eE")) {  // an exponent: 1e3, 1e-3
+            const std::size_t digits = i + 1 < spelling.size() && is(spelling[i + 1], "+-") ? i + 2 : i + 1;
+            if (digits < spelling.size() && is(spelling[digits], kDigits)) {
+                i = digits;
+                continue;
+            }
+        }
+        if (!is(spelling[i], hex ? "0123456789abcdefABCDEF.'" : "0123456789.'")) {
+            break;
+        }
+        ++i;
+    }
+    return i;
 }
 
 std::optional<ast::BinaryOp> binary_op(std::string_view op) noexcept {
@@ -1780,27 +1804,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         return {range, ast::StringLiteral{std::move(value)}};
     }
     if (kind == "user_defined_literal") {
-        // `100ms` calls `operator""ms(100)`.
-        const auto parts = named_children(node);
-        if (parts.size() != 2) {
-            return unsupported_expr(node);
-        }
-        ast::CallExpr call;
-        call.callee = "operator\"\"" + std::string(text(parts[1]));
-        call.callee_range = range;
-        call.args.push_back(convert_expr(parts[0]));
-        if (auto* number = std::get_if<ast::IntLiteral>(&call.args.front().node)) {
-            number->is_unsigned = true;  // `operator""ms(unsigned long long)`
-            number->is_long = true;
-        } else if (const auto* string = std::get_if<ast::StringLiteral>(&call.args.front().node)) {
-            ast::IntLiteral size;  // `operator""s(const char*, std::size_t)`
-            size.value = static_cast<std::int64_t>(string->value.size());
-            size.text = std::to_string(size.value);
-            size.is_unsigned = true;
-            size.is_long = true;
-            call.args.push_back(ast::Expr{range, std::move(size)});
-        }
-        return {range, std::move(call)};
+        return convert_user_literal(node);
     }
     if (kind == "nullptr" || (kind == "null" && text(node) == "nullptr")) {
         return {range, ast::NullptrLiteral{}};
@@ -2371,6 +2375,51 @@ ast::Expr TreeConverter::convert_number(TSNode node) const {
                                       std::make_unique<ast::Expr>(std::move(inner))}};
     }
     return convert_number_text(spelling, range);
+}
+
+ast::Expr TreeConverter::convert_user_literal(TSNode node) const {
+    const SourceRange range = range_of(node);
+    const auto parts = named_children(node);
+    if (parts.size() != 2) {
+        return unsupported_expr(node);
+    }
+    ast::CallExpr call;
+    call.callee_range = range;
+    if (kind_of(parts[0]) != "number_literal") {
+        // `"text"s` calls `operator""s("text", 4)`.
+        call.callee = "operator\"\"" + std::string(text(parts[1]));
+        call.args.push_back(convert_expr(parts[0]));
+        if (const auto* string = std::get_if<ast::StringLiteral>(&call.args.front().node)) {
+            ast::IntLiteral size;
+            size.value = static_cast<std::int64_t>(string->value.size());
+            size.text = std::to_string(size.value);
+            size.is_unsigned = true;
+            size.is_long = true;
+            call.args.push_back(ast::Expr{range, std::move(size)});
+        }
+        return {range, std::move(call)};
+    }
+    // `100ms` calls `operator""ms(100)`, and `-100ms` is the opposite of that. Where the number ends is
+    // looked for here: tree-sitter reads `100us` as `100u` and `s`.
+    std::string_view spelling = text(node);
+    const bool minus = spelling.front() == '-';
+    const bool sign = minus || spelling.front() == '+';
+    if (sign) {
+        spelling.remove_prefix(std::min(spelling.find_first_not_of(" \t", 1), spelling.size()));
+    }
+    const std::size_t end = end_of_number(spelling);
+    call.callee = "operator\"\"" + std::string(spelling.substr(end));
+    call.args.push_back(convert_number_text(spelling.substr(0, end), range));
+    if (auto* number = std::get_if<ast::IntLiteral>(&call.args.front().node)) {
+        number->is_unsigned = true;  // `operator""ms(unsigned long long)`
+        number->is_long = true;
+    }
+    ast::Expr value{range, std::move(call)};
+    if (!sign) {
+        return value;
+    }
+    return {range, ast::UnaryExpr{minus ? ast::UnaryOp::Minus : ast::UnaryOp::Plus,
+                                  std::make_unique<ast::Expr>(std::move(value))}};
 }
 
 ast::Expr TreeConverter::convert_number_text(std::string_view spelling, SourceRange range) const {

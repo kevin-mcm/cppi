@@ -345,6 +345,14 @@ TEST(Preprocessor, AnAssertionStopsTheProgramAtItsLine) {
     EXPECT_EQ(output("#define NDEBUG\n" + program), Calls{"take_int(1)"});
 }
 
+TEST(Preprocessor, AnAssertionCanRunWhileCompiling) {
+    const std::string half = "#include <cassert>\nconstexpr int half(int n) { assert(n % 2 == 0); return n / 2; }\n";
+    EXPECT_EQ(output(half + "int cells[half(6)];\nstatic_assert(half(8) == 4);\ntake_int(sizeof(cells) / sizeof(int));",
+                     standard(Standard::Cpp20)),
+              Calls{"take_int(3)"});
+    EXPECT_EQ(compile_error(half + "int cells[half(7)];", standard(Standard::Cpp20)), DiagCode::NotConstant);
+}
+
 TEST(Preprocessor, OtherHeadersAreAcceptedAndChangeNothing) {
     EXPECT_EQ(output("#include <vector>\n#include <whatever.h>\n#include \"farm.h\"\n#pragma once\ntake_int(1);"),
               Calls{"take_int(1)"});

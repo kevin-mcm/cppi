@@ -112,6 +112,7 @@ constexpr Entry kTable[] = {
     {"visit", Standard::Cpp17},
     {"get_if", Standard::Cpp17},
     {"holds_alternative", Standard::Cpp17},
+    {"invoke", Standard::Cpp17},
     {"shared_mutex", Standard::Cpp17},
     {"scoped_lock", Standard::Cpp17},
     // C++20

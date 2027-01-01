@@ -97,7 +97,7 @@ std::optional<ConstEvaluator::Value> ConstEvaluator::eval(const BExpr& expr, Fra
     if (frame != nullptr && interpreter_ != nullptr) {
         // Expressions with effects, only inside a constexpr function being evaluated.
         if (std::holds_alternative<BAssign>(expr.node) || std::holds_alternative<BIncDec>(expr.node) ||
-            std::holds_alternative<BComma>(expr.node)) {
+            std::holds_alternative<BComma>(expr.node) || std::holds_alternative<BIntrinsic>(expr.node)) {
             auto bits = interpreter_->effect(expr, *frame);
             return bits ? std::optional<Value>(from_bits(*bits)) : std::nullopt;
         }

@@ -20,22 +20,46 @@ namespace cppi::library {
 namespace {
 
 /// Words that only mean something with this part of the library.
-constexpr std::array<std::string_view, 32> kWords = {"adopt_lock",   "atomic",
-                                                     "barrier",      "call_once",
-                                                     "chrono",       "condition_variable",
-                                                     "cref",         "cv_status",
-                                                     "defer_lock",   "errc",
-                                                     "error_code",   "jthread",
-                                                     "latch",        "lock",
-                                                     "lock_guard",   "make_error_code",
-                                                     "memory_order", "mutex",
-                                                     "once_flag",    "ratio",
-                                                     "ref",          "reference_wrapper",
-                                                     "scoped_lock",  "shared_lock",
-                                                     "stop_source",  "stop_token",
-                                                     "system_error", "this_thread",
-                                                     "thread",       "try_lock",
-                                                     "try_to_lock",  "unique_lock"};
+constexpr std::array<std::string_view, 40> kWords = {"adopt_lock",
+                                                     "atomic",
+                                                     "barrier",
+                                                     "call_once",
+                                                     "centi",
+                                                     "chrono",
+                                                     "chrono_literals",
+                                                     "cref",
+                                                     "cv_status",
+                                                     "deci",
+                                                     "defer_lock",
+                                                     "errc",
+                                                     "error_code",
+                                                     "giga",
+                                                     "jthread",
+                                                     "kilo",
+                                                     "latch",
+                                                     "lock",
+                                                     "lock_guard",
+                                                     "make_error_code",
+                                                     "mega",
+                                                     "memory_order",
+                                                     "micro",
+                                                     "milli",
+                                                     "mutex",
+                                                     "nano",
+                                                     "once_flag",
+                                                     "ratio",
+                                                     "ref",
+                                                     "reference_wrapper",
+                                                     "scoped_lock",
+                                                     "shared_lock",
+                                                     "stop_source",
+                                                     "stop_token",
+                                                     "system_error",
+                                                     "this_thread",
+                                                     "thread",
+                                                     "try_lock",
+                                                     "try_to_lock",
+                                                     "unique_lock"};
 
 constexpr std::string_view kSource = R"cppi(
 namespace std {
@@ -1418,10 +1442,13 @@ bool Prelude::needs_concurrency(std::string_view source) noexcept {
             ++end;
         }
         const std::string_view word = source.substr(begin, end - begin);
-        // Whole words, or the families that share a beginning or an end: atomic_int, memory_order_relaxed,
-        // recursive_mutex, binary_semaphore.
-        if (std::ranges::binary_search(kWords, word) || word.starts_with("atomic_") ||
-            word.starts_with("memory_order_") || word.ends_with("_mutex") || word.ends_with("_semaphore")) {
+        // Whole words; the families that share a beginning or an end (atomic_int, memory_order_relaxed,
+        // recursive_mutex, binary_semaphore, defer_lock_t); and the literals of <chrono>: 100ms, 2h, 5min.
+        const bool duration = std::isdigit(static_cast<unsigned char>(word.front())) != 0 &&
+                              std::string_view("hns").find(word.back()) != std::string_view::npos;
+        if (duration || std::ranges::binary_search(kWords, word) || word.starts_with("atomic_") ||
+            word.starts_with("memory_order_") || word.starts_with("condition_variable") || word.ends_with("_mutex") ||
+            word.ends_with("_semaphore") || word.ends_with("_lock_t")) {
             return true;
         }
         begin = end;

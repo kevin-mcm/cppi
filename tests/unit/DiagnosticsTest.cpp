@@ -77,6 +77,8 @@ TEST(Diagnostics, ALibraryNameNewerThanTheStandardGivesE0304) {
     EXPECT_EQ(library_error("auto n = std::nullopt;\n", cppi::Standard::Cpp14).arg_text("name"), "std::nullopt");
     EXPECT_EQ(library_error("using namespace std;\nvariant<int, char> v;\n", cppi::Standard::Cpp14).arg_text("name"),
               "std::variant");
+    EXPECT_EQ(library_error("int f() { return 1; }\nint n = std::invoke(f);\n", cppi::Standard::Cpp14).arg_text("name"),
+              "std::invoke");
     // At or after the standard that introduced it, and for older names, nothing is reported.
     EXPECT_EQ(library_error("auto p = std::make_unique<int>(3);\n", cppi::Standard::Cpp14).code, cppi::DiagCode{});
     EXPECT_EQ(library_error("std::optional<int> o;\n", cppi::Standard::Cpp20).code, cppi::DiagCode{});

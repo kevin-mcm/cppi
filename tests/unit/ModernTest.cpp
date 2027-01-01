@@ -2213,7 +2213,6 @@ TEST(Modern, ValuesOfTemplatesHaveDefaults) {
 }
 
 TEST(Modern, AClassFindsTheTypesOfItsTemplate) {
-    const auto cpp17 = standard(Standard::Cpp17);
     EXPECT_EQ(printed(R"(
         template <class T>
         struct Guard {

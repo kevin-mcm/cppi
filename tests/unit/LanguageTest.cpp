@@ -875,3 +875,24 @@ TEST(Language, TheLibraryReadsWhatIsConst) {
                       standard(Standard::Cpp98)),
               "64.510");
 }
+
+TEST(Language, FunctionsOfTheNamespacesInUseAddUp) {
+    EXPECT_EQ(printed(R"(
+        namespace barn { void store(int) { std::cout << "barn "; } }
+        namespace silo { void store(double) { std::cout << "silo "; } }
+        namespace farm { using namespace barn; using namespace silo; }
+        using namespace barn;
+        struct Cow {
+            void store() { std::cout << "cow "; }
+            void all() { using namespace silo; store(); }
+        };
+        int main() {
+            using namespace silo;
+            store(1);
+            store(2.5);
+            farm::store(3);
+            farm::store(3.5);
+            Cow().all();
+        })"),
+              "barn silo barn silo cow ");
+}
