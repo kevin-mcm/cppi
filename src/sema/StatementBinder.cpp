@@ -868,7 +868,7 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
         return;
     }
     TypeTable& types = ctx_.types;
-    FunctionContext& fn = *ctx_.fn;
+    const FunctionContext& fn = *ctx_.fn;
     const FunctionInfo& info = ctx_.functions[fn.function];
     const TypeRef ret = fn.return_type;
     const std::size_t mark = fn.temporaries.size();

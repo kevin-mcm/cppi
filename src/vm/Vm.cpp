@@ -43,7 +43,8 @@ Vm::Vm(std::shared_ptr<const ProgramData> program, const RunOptions& options)
       budget_(options.budget),
       invoker_(*program_->host),
       memory_(program_->global_cells),
-      pc_(program_->functions.front().entry) {
+      pc_(program_->functions.front().entry),
+      watched_(options_.observer != nullptr) {
     stack_.reserve(program_->max_stack + 8);
     // String literals live in static storage from the start.
     for (const auto& [offset, text] : program_->strings) {
@@ -56,7 +57,6 @@ Vm::Vm(std::shared_ptr<const ProgramData> program, const RunOptions& options)
     }
     const auto base = memory_.push_frame(program_->functions.front().frame_cells);
     frames_.push_back(Frame{0, base.value_or(Memory::kStackBase), 0});
-    watched_ = options_.observer != nullptr;
 }
 
 SourceRange Vm::current_location() const noexcept {

@@ -72,14 +72,13 @@ bool has_child_kind(TSNode node, std::string_view kind) noexcept {
 /// Where the number that `spelling` begins with ends: 3 in `100us`, 4 in `0x1F_km`.
 std::size_t end_of_number(std::string_view spelling) noexcept {
     const auto is = [](char c, std::string_view any) { return any.find(c) != std::string_view::npos; };
-    constexpr std::string_view kDigits = "0123456789";
     const bool hex = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "xX");
     const bool binary = spelling.size() > 1 && spelling[0] == '0' && is(spelling[1], "bB");
     std::size_t i = hex || binary ? 2 : 0;
     while (i < spelling.size()) {
         if (is(spelling[i], hex ? "pP" : "eE")) {  // an exponent: 1e3, 1e-3
             const std::size_t digits = i + 1 < spelling.size() && is(spelling[i + 1], "+-") ? i + 2 : i + 1;
-            if (digits < spelling.size() && is(spelling[digits], kDigits)) {
+            if (digits < spelling.size() && is(spelling[digits], "0123456789")) {
                 i = digits;
                 continue;
             }

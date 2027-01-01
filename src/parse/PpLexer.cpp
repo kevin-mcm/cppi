@@ -54,10 +54,12 @@ Quoted quoted(std::string_view text) noexcept {
     return {i, false};
 }
 
+/// Characters that the mark of a raw string can have.
+constexpr std::size_t kLongestMark = 16;
+
 /// Length of `"mark(...)mark"`, the part of a raw string after its `R`: the
 /// rest of the program if it never closes, 0 if it is not a raw string.
 std::size_t raw_length(std::string_view text) noexcept {
-    constexpr std::size_t kLongestMark = 16;
     const std::size_t open = text.substr(0, kLongestMark + 2).find('(');
     if (open == std::string_view::npos) {
         return 0;
@@ -101,11 +103,13 @@ std::size_t number_length(std::string_view text) noexcept {
     return n;
 }
 
+/// The punctuators of three, two and one characters.
+constexpr std::array<std::string_view, 5> kThree{"<=>", "<<=", ">>=", "->*", "..."};
+constexpr std::array<std::string_view, 22> kTwo{"::", "++", "--", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=",
+                                                "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "->", ".*", "##"};
+constexpr std::string_view kOne = "{}[]()<>;:,.?+-*/%^&|~!=#";
+
 std::size_t punctuator_length(std::string_view text) noexcept {
-    constexpr std::array<std::string_view, 5> kThree{"<=>", "<<=", ">>=", "->*", "..."};
-    constexpr std::array<std::string_view, 22> kTwo{"::", "++", "--", "+=", "-=", "*=", "/=", "%=", "^=", "&=", "|=",
-                                                    "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "->", ".*", "##"};
-    constexpr std::string_view kOne = "{}[]()<>;:,.?+-*/%^&|~!=#";
     if (std::ranges::find(kThree, text.substr(0, 3)) != kThree.end()) {
         return 3;
     }

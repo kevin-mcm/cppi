@@ -461,6 +461,7 @@ std::optional<ResolvedType> DeclarationBinder::deduce_class(const ast::TypeSpec&
     // Bound only for their types: the variable binds them again once it has its own.
     const std::size_t temps_mark = ctx_.fn->temporaries.size();
     std::vector<BExprPtr> args;
+    args.reserve(written.size());
     const bool deducing = std::exchange(ctx_.fn->deducing, true);
     for (const ast::Expr* e : written) {
         args.push_back(ctx_.expressions->bind(*e));
@@ -638,7 +639,7 @@ TypeRef DeclarationBinder::member_pointer(std::uint32_t function, SourceRange ra
         TypeTable& types = ctx_.types;
         const FunctionInfo& target = ctx_.functions[function];
         RecordInfo info;
-        info.name = types.name(target.return_type) + " (" + types.record_at(*target.record).name + "::*)(";
+        info.name = types.name(target.return_type) + " (" + types.record_at(target.record.value_or(0)).name + "::*)(";
         for (const ParamInfo& p : target.params) {
             info.name += (&p == &target.params.front() ? "" : ", ") + types.name(p.type);
         }
@@ -1403,8 +1404,8 @@ bool DeclarationBinder::define_static_member(const ast::TypeSpec& spec, const as
     }
     qualified += name;
     Symbol* member = ctx_.symbols.lookup_qualified(var.declarator.scope, name);
-    const auto it = member != nullptr ? statics_.find(member) : statics_.end();
-    if (it == statics_.end()) {
+    const auto it = statics_.find(member);
+    if (member == nullptr || it == statics_.end()) {
         ctx_.report(DiagnosticFactory::unknown_identifier(var.declarator.range, qualified, std::nullopt));
         return false;
     }

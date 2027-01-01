@@ -12,8 +12,6 @@
 #include "support/CheckedArithmetic.hpp"
 #include "support/DiagnosticFactory.hpp"
 
-#include <algorithm>
-#include <array>
 #include <limits>
 #include <string>
 #include <utility>
@@ -25,42 +23,56 @@ using detail::DiagnosticFactory;
 
 namespace {
 
-/// How tightly each operator binds.
+/// The operators, and how tightly each one binds.
+constexpr std::pair<std::string_view, int> kOperators[] = {
+    {"||", 1}, {"&&", 2}, {"|", 3},  {"^", 4},  {"&", 5}, {"==", 6}, {"!=", 6}, {"<", 7},  {">", 7},
+    {"<=", 7}, {">=", 7}, {"<<", 8}, {">>", 8}, {"+", 9}, {"-", 9},  {"*", 10}, {"/", 10}, {"%", 10},
+};
+
+/// The operators that can be written with letters.
+constexpr std::pair<std::string_view, std::string_view> kNames[] = {
+    {"and", "&&"},   {"or", "||"},   {"not", "!"}, {"not_eq", "!="},
+    {"bitand", "&"}, {"bitor", "|"}, {"xor", "^"}, {"compl", "~"},
+};
+
+/// How tightly an operator binds (0 if `op` is not one).
 int precedence_of(std::string_view op) noexcept {
-    constexpr std::array<std::pair<std::string_view, int>, 18> kOperators{{{"||", 1},
-                                                                           {"&&", 2},
-                                                                           {"|", 3},
-                                                                           {"^", 4},
-                                                                           {"&", 5},
-                                                                           {"==", 6},
-                                                                           {"!=", 6},
-                                                                           {"<", 7},
-                                                                           {">", 7},
-                                                                           {"<=", 7},
-                                                                           {">=", 7},
-                                                                           {"<<", 8},
-                                                                           {">>", 8},
-                                                                           {"+", 9},
-                                                                           {"-", 9},
-                                                                           {"*", 10},
-                                                                           {"/", 10},
-                                                                           {"%", 10}}};
-    const auto* const found = std::ranges::find(kOperators, op, &std::pair<std::string_view, int>::first);
-    return found == kOperators.end() ? 0 : found->second;
+    for (const auto& [name, precedence] : kOperators) {
+        if (name == op) {
+            return precedence;
+        }
+    }
+    return 0;
 }
 
 /// The symbol of an operator written with letters ("" if `name` is not one).
 std::string_view symbol_of(std::string_view name) noexcept {
-    constexpr std::array<std::pair<std::string_view, std::string_view>, 8> kNames{{{"and", "&&"},
-                                                                                   {"or", "||"},
-                                                                                   {"not", "!"},
-                                                                                   {"not_eq", "!="},
-                                                                                   {"bitand", "&"},
-                                                                                   {"bitor", "|"},
-                                                                                   {"xor", "^"},
-                                                                                   {"compl", "~"}}};
-    const auto* const found = std::ranges::find(kNames, name, &std::pair<std::string_view, std::string_view>::first);
-    return found == kNames.end() ? std::string_view{} : found->second;
+    for (const auto& [letters, symbol] : kNames) {
+        if (letters == name) {
+            return symbol;
+        }
+    }
+    return {};
+}
+
+/// `a op b` without sign: it wraps around. `b` is not 0 if it divides.
+std::uint64_t compute(char op, std::uint64_t a, std::uint64_t b) noexcept {
+    switch (op) {
+        case '+': return a + b;
+        case '-': return a - b;
+        case '*': return a * b;
+        case '/': return a / b;
+        default: return a % b;
+    }
+}
+
+/// `a op b` with sign, which has to fit in `result`.
+bool compute(char op, std::int64_t a, std::int64_t b, std::int64_t& result) noexcept {
+    switch (op) {
+        case '+': return CheckedArithmetic::add(a, b, result);
+        case '-': return CheckedArithmetic::sub(a, b, result);
+        default: return CheckedArithmetic::mul(a, b, result);
+    }
 }
 
 PpToken truth(const PpToken& question, bool answer) noexcept {
@@ -293,9 +305,9 @@ ConditionEvaluator::Value ConditionEvaluator::apply(std::string_view op, Value a
     }
     if (precedence_of(op) == precedence_of("<")) {
         const bool less = is_unsigned ? ua < ub : a.bits < b.bits;
-        const bool greater = is_unsigned ? ua > ub : a.bits > b.bits;
-        const bool holds = op == "<" ? less : op == ">" ? greater : op == "<=" ? !greater : !less;
-        return {holds ? 1 : 0, false};
+        const bool equal = a.bits == b.bits;
+        const bool strictly = op.front() == '<' ? less : !less && !equal;
+        return {strictly || (equal && op.size() == 2) ? 1 : 0, false};  // `<=` and `>=` also if they are equal
     }
     if (op == "&") {
         return {a.bits & b.bits, is_unsigned};
@@ -311,12 +323,7 @@ ConditionEvaluator::Value ConditionEvaluator::apply(std::string_view op, Value a
         return fail(Problem::NoInteger);
     }
     if (is_unsigned) {
-        const std::uint64_t result = op == "+"   ? ua + ub
-                                     : op == "-" ? ua - ub
-                                     : op == "*" ? ua * ub
-                                     : op == "/" ? ua / ub
-                                                 : ua % ub;
-        return {static_cast<std::int64_t>(result), true};
+        return {static_cast<std::int64_t>(compute(op.front(), ua, ub)), true};
     }
     if (divides) {
         if (a.bits == std::numeric_limits<std::int64_t>::min() && b.bits == -1) {
@@ -325,9 +332,7 @@ ConditionEvaluator::Value ConditionEvaluator::apply(std::string_view op, Value a
         return {op == "/" ? a.bits / b.bits : a.bits % b.bits, false};
     }
     std::int64_t result = 0;
-    const bool fits = op == "+"   ? CheckedArithmetic::add(a.bits, b.bits, result)
-                      : op == "-" ? CheckedArithmetic::sub(a.bits, b.bits, result)
-                                  : CheckedArithmetic::mul(a.bits, b.bits, result);
+    const bool fits = compute(op.front(), a.bits, b.bits, result);
     return fits ? Value{result, false} : fail(Problem::NoInteger);
 }
 

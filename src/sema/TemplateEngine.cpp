@@ -589,26 +589,29 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
         }
         return std::nullopt;
     };
-    std::optional<std::vector<TypeRef>> found;
-    if (braced && alike) {
-        // `std::vector v{1, 2, 3};`: a constructor that takes a std::initializer_list comes first.
-        if (const auto list = instantiate_library("initializer_list", {operands.front().type}, spec.range)) {
-            BExpr elements;
-            elements.type = *list;
-            found = instance({&elements}, true);
+    const auto arguments = [&]() -> std::optional<std::vector<TypeRef>> {
+        if (braced && alike) {
+            // `std::vector v{1, 2, 3};`: a constructor that takes a std::initializer_list comes first.
+            if (const auto list = instantiate_library("initializer_list", {operands.front().type}, spec.range)) {
+                BExpr elements;
+                elements.type = *list;
+                if (auto found = instance({&elements}, true)) {
+                    return found;
+                }
+            }
+            if (is_library_template(id, "array")) {
+                const auto count = static_cast<std::int64_t>(operands.size());
+                return std::vector{operands.front().type, ctx_.types.template_value(TypeTable::kInt, count)};
+            }
         }
-        if (!found && is_library_template(id, "array")) {
-            const auto count = static_cast<std::int64_t>(operands.size());
-            found = {operands.front().type, ctx_.types.template_value(TypeTable::kInt, count)};
-        }
-    }
-    if (!found) {
         std::vector<const BExpr*> given;
+        given.reserve(operands.size());
         for (const BExpr& operand : operands) {
             given.push_back(&operand);
         }
-        found = instance(given, false);
-    }
+        return instance(given, false);
+    };
+    const auto found = arguments();
     if (!found) {
         ctx_.report(DiagnosticFactory::template_deduction(spec.range, t.name));
         return std::nullopt;

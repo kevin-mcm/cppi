@@ -174,7 +174,7 @@ SourceRange Vm::waiting_at(std::uint32_t id) {
 }
 
 void Vm::report_deadlock() {
-    Scheduler& scheduler = threads_->scheduler;
+    const Scheduler& scheduler = threads_->scheduler;
     std::vector<Diagnostic> notes;
     SourceRange last;
     std::uint64_t turn = 0;
@@ -308,7 +308,7 @@ void Vm::thread_intrinsic(Intrinsic which) {
             const auto mode = static_cast<Scheduler::Mode>(pop());
             const auto address = pop_object(2);
             const auto cells = address ? lock_at(*address) : std::nullopt;
-            if (!cells) {
+            if (!address || !cells) {
                 break;
             }
             if (scheduler.lock(*cells, mode, limit)) {
@@ -325,7 +325,7 @@ void Vm::thread_intrinsic(Intrinsic which) {
             const auto mode = static_cast<Scheduler::Mode>(pop());
             const auto address = pop_object(2);
             const auto cells = address ? lock_at(*address) : std::nullopt;
-            if (!cells) {
+            if (!address || !cells) {
                 break;
             }
             if (concurrent_) {

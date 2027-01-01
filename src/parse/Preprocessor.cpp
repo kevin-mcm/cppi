@@ -478,10 +478,12 @@ void Run::write(std::size_t first, std::size_t after, const std::vector<PpToken>
     const PpToken& name = tokens_[first];
     const PpToken& close = tokens_[after - 1];
     // What is next to the macro must not become one token with what it writes.
-    const bool touches = first > 0 && tokens_[first - 1].end == name.begin;
-    std::optional<PpToken> before = last_written_ && done_ == name.begin ? last_written_
-                                    : touches                            ? std::optional(tokens_[first - 1])
-                                                                         : std::nullopt;
+    std::optional<PpToken> before;
+    if (last_written_ && done_ == name.begin) {
+        before = last_written_;
+    } else if (first > 0 && tokens_[first - 1].end == name.begin) {
+        before = tokens_[first - 1];
+    }
     copy(name.begin);
     const SourceRange use{name.place.begin, close.place.end};
     for (const PpToken& token : tokens) {

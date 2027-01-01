@@ -258,7 +258,7 @@ bool MacroExpander::collect(const PpToken& name, const Macro& macro, std::vector
                 return false;
             }
         } else if (token.is(",") && depth == 0 &&
-                   !(macro.variadic && arguments.size() == macro.parameters.size())) {  // `...` takes the rest
+                   (!macro.variadic || arguments.size() != macro.parameters.size())) {  // `...` takes the rest
             arguments.emplace_back();
             continue;
         }
@@ -284,10 +284,11 @@ bool MacroExpander::collect(const PpToken& name, const Macro& macro, std::vector
 // =============================================================================
 
 const std::vector<PpToken>& MacroExpander::expanded(Argument& argument) {
-    if (!argument.expanded) {
-        argument.expanded = count(argument.written.size()) ? expand_all(argument.written) : std::vector<PpToken>{};
+    if (argument.expanded) {
+        return *argument.expanded;
     }
-    return *argument.expanded;
+    const bool fits = count(argument.written.size());
+    return argument.expanded.emplace(fits ? expand_all(argument.written) : std::vector<PpToken>{});
 }
 
 std::vector<PpToken> MacroExpander::substitute(const Macro& macro, std::size_t from, std::size_t to,

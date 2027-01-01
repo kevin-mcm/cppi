@@ -183,7 +183,7 @@ private:
     BExprPtr call_on(BExprPtr object, const Callee& callee, std::vector<BExprPtr> args, SourceRange range,
                      bool dynamic);
     /// What a pointer points to: `*pointer`.
-    BExprPtr pointee(BExprPtr pointer, SourceRange range);
+    [[nodiscard]] BExprPtr pointee(BExprPtr pointer, SourceRange range) const;
     /// A static member function as a value, alone in `functions`: a pointer to it, as for any other function.
     /// @return nullopt if it is another kind of member function, or there are several.
     std::optional<BExprPtr> static_function(const std::vector<std::uint32_t>& functions, SourceRange range);

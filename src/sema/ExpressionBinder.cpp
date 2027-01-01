@@ -917,7 +917,10 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
     if (c.callee == "forward" && c.args.size() == 1 && c.template_args.size() == 1 &&
         ((std_scope && qualified == nullptr) || (c.scope.empty() && ctx_.symbols.lookup("forward") == nullptr))) {
         const auto given = ctx_.type_resolver->resolve(c.template_args.front());
-        auto object = given && !given->is_auto ? bind(c.args.front()) : nullptr;
+        if (!given || given->is_auto) {
+            return nullptr;
+        }
+        auto object = bind(c.args.front());
         if (object && object->lvalue) {
             object->expiring = !types.is_reference(given->type) || types.is_rvalue_reference(given->type);
             object->range = range;
@@ -1372,7 +1375,7 @@ BExprPtr ExpressionBinder::call_on(BExprPtr object, const Callee& callee, std::v
     // `this` points to the subobject of the class that declares the method.
     TypeTable& types = ctx_.types;
     const FunctionInfo& fn = ctx_.functions[callee.id];
-    const std::uint32_t owner = *fn.record;
+    const std::uint32_t owner = fn.record.value_or(0);
     auto sub = base_subobject(std::move(object), owner);
     const bool is_const = sub->is_const;
     const TypeRef sub_type = sub->type;
@@ -1506,10 +1509,11 @@ BExprPtr ExpressionBinder::call_member(std::uint32_t function, std::vector<BExpr
     // [func.require]: the first argument is an object of the class, what converts to one, or a pointer to it.
     const TypeTable& types = ctx_.types;
     const FunctionInfo& fn = ctx_.functions[function];
-    const TypeRef owner = types.record_type(*fn.record);
+    const std::uint32_t record = fn.record.value_or(0);
+    const TypeRef owner = types.record_type(record);
     const auto is_object = [&](const BExpr& e) {
         return e.type == owner ||
-               (types.is_record(e.type) && ctx_.hierarchy.find_base(types.info(e.type).decl, *fn.record).has_value());
+               (types.is_record(e.type) && ctx_.hierarchy.find_base(types.info(e.type).decl, record).has_value());
     };
     const std::string given = ctx_.overloads->describe(args);
     BExprPtr object;
@@ -1776,9 +1780,10 @@ std::optional<BExprPtr> ExpressionBinder::static_function(const std::vector<std:
         return std::nullopt;
     }
     const FunctionInfo& fn = ctx_.functions[functions.front()];
-    if (!members_.accessible(fn.access, *fn.record, ctx_.fn != nullptr ? ctx_.fn->record : std::nullopt)) {
+    const std::uint32_t record = fn.record.value_or(0);
+    if (!members_.accessible(fn.access, record, ctx_.fn != nullptr ? ctx_.fn->record : std::nullopt)) {
         ctx_.report(
-            DiagnosticFactory::inaccessible_member(range, fn.name, ctx_.types.record_at(*fn.record).name,
+            DiagnosticFactory::inaccessible_member(range, fn.name, ctx_.types.record_at(record).name,
                                                    fn.access == ast::Access::Private ? "private" : "protected"));
         return nullptr;
     }
@@ -1832,7 +1837,7 @@ std::optional<BExprPtr> ExpressionBinder::member_pointer(const ast::Identifier& 
     return pointer;
 }
 
-BExprPtr ExpressionBinder::pointee(BExprPtr pointer, SourceRange range) {
+BExprPtr ExpressionBinder::pointee(BExprPtr pointer, SourceRange range) const {
     const TypeInfo info = ctx_.types.info(pointer->type);
     BDeref deref;
     deref.cells = ctx_.types.cells(info.target);

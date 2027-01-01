@@ -17,6 +17,9 @@ namespace cppi::parse {
 
 namespace {
 
+/// Characters that a note shows of what a macro wrote.
+constexpr std::size_t kLongestText = 160;
+
 /// Positions in the order of the text.
 bool before(SourceLocation a, SourceLocation b) noexcept {
     return std::tie(a.line, a.column) < std::tie(b.line, b.column);
@@ -165,7 +168,6 @@ std::string_view SourceMap::written_around(const Part& part, std::string_view te
 }
 
 void SourceMap::explain(std::vector<Diagnostic>& diagnostics, std::string_view source, std::string_view text) const {
-    constexpr std::size_t kLongestText = 160;
     if (parts_.empty()) {
         return;
     }
