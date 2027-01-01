@@ -1,20 +1,21 @@
 #pragma once
 
 /// @file LibraryParts.hpp
-/// @brief Finds the parts of the standard library that a program needs.
+/// @brief The parts of the library that only go with the programs that need them.
 ///
 /// @author kevin-mcm
 /// @date 2027-01-01
 
 #include "library/LibraryPart.hpp"
 
+#include <cstddef>
 #include <span>
 #include <string_view>
 #include <vector>
 
 namespace cppi::library {
 
-/// Every part of the library but the prelude, which goes with all the programs.
+/// The standard library, apart from the prelude.
 class LibraryParts {
 public:
     /// All of them, in the order in which they are compiled: each one after those that it uses.
@@ -22,10 +23,16 @@ public:
     /// The indices in all() of those that `source`, a program, needs.
     [[nodiscard]] static std::vector<std::size_t> needed_by(std::string_view source);
 
-    /// The part about types: see LibraryPart::Topic::Types.
-    [[nodiscard]] static LibraryPart types() noexcept;
-    /// The part about threads: see LibraryPart::Topic::Concurrency.
-    [[nodiscard]] static LibraryPart concurrency() noexcept;
+private:
+    // One function for each LibraryPart::Topic, in a file with its name.
+    static LibraryPart algorithms() noexcept;
+    static LibraryPart callables() noexcept;
+    static LibraryPart pointers() noexcept;
+    static LibraryPart values() noexcept;
+    static LibraryPart sequences() noexcept;
+    static LibraryPart associative() noexcept;
+    static LibraryPart types() noexcept;
+    static LibraryPart concurrency() noexcept;
 };
 
 }  // namespace cppi::library

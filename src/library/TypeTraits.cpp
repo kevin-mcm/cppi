@@ -13,8 +13,8 @@ namespace cppi::library {
 
 namespace {
 
-/// Words that only mean something with this part of the library, also with `_t` or `_v` at the end.
-constexpr auto kWords = std::to_array<std::string_view>({
+/// Also with `_t` or `_v` at the end.
+constexpr auto kNames = std::to_array<std::string_view>({
     "add_const",
     "add_lvalue_reference",
     "add_pointer",
@@ -85,7 +85,7 @@ constexpr auto kWords = std::to_array<std::string_view>({
     "totally_ordered",
     "true_type",
     "type_identity",
-    "void",  // void_t
+    "void_t",
 });
 
 constexpr std::string_view kSource = R"cppi(
@@ -278,6 +278,12 @@ namespace std {
     struct invoke_result {
         typedef decltype(__cppi_invoke(declval<F>(), declval<Args>()...)) type;
     };
+    template <class R, class F, class... Args>
+    struct is_invocable_r : false_type {};
+    template <class R, class F, class... Args>
+        requires is_invocable<F, Args...>::value
+    struct is_invocable_r<R, F, Args...>
+        : bool_constant<is_void<R>::value || is_convertible<typename invoke_result<F, Args...>::type, R>::value> {};
 
     // --- Combining answers -----------------------------------------------------------
 
@@ -474,6 +480,8 @@ namespace std {
     constexpr bool is_move_assignable_v = is_move_assignable<T>::value;
     template <class F, class... Args>
     constexpr bool is_invocable_v = is_invocable<F, Args...>::value;
+    template <class R, class F, class... Args>
+    constexpr bool is_invocable_r_v = is_invocable_r<R, F, Args...>::value;
     template <class... Ts>
     constexpr bool conjunction_v = conjunction<Ts...>::value;
     template <class... Ts>
@@ -524,19 +532,16 @@ namespace std {
 }
 )cppi";
 
+/// The names that end in `_t` or `_v`: is_same_v, remove_const_t.
 bool names(std::string_view word) noexcept {
-    if (word.ends_with("_t") || word.ends_with("_v")) {
-        word.remove_suffix(2);
-    } else if (word == "void") {
-        return false;
-    }
-    return std::ranges::binary_search(kWords, word);
+    return (word.ends_with("_t") || word.ends_with("_v")) &&
+           std::ranges::binary_search(kNames, word.substr(0, word.size() - 2));
 }
 
 }  // namespace
 
 LibraryPart LibraryParts::types() noexcept {
-    return {LibraryPart::Topic::Types, kSource, names};
+    return {LibraryPart::Topic::Types, kSource, kNames, names, {}};
 }
 
 }  // namespace cppi::library

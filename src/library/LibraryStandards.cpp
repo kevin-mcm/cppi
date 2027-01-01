@@ -189,6 +189,7 @@ constexpr Entry kTable[] = {
     {"disjunction_v", Standard::Cpp17},
     {"negation_v", Standard::Cpp17},
     {"is_invocable", Standard::Cpp17},
+    {"is_invocable_r", Standard::Cpp17},
     {"invoke_result", Standard::Cpp17},
     {"invoke_result_t", Standard::Cpp17},
     {"is_same_v", Standard::Cpp17},
@@ -221,6 +222,7 @@ constexpr Entry kTable[] = {
     {"is_copy_assignable_v", Standard::Cpp17},
     {"is_move_assignable_v", Standard::Cpp17},
     {"is_invocable_v", Standard::Cpp17},
+    {"is_invocable_r_v", Standard::Cpp17},
     // C++20
     {"same_as", Standard::Cpp20},
     {"integral", Standard::Cpp20},

@@ -24,12 +24,18 @@ target_sources(
           codegen/Disassembler.cpp
           codegen/OpCode.cpp
           codegen/Reachability.cpp
+          library/Algorithms.cpp
+          library/Associative.cpp
+          library/Callables.cpp
           library/Concurrency.cpp
           library/Headers.cpp
           library/LibraryParts.cpp
           library/LibraryStandards.cpp
+          library/Pointers.cpp
           library/Prelude.cpp
+          library/Sequences.cpp
           library/TypeTraits.cpp
+          library/Values.cpp
           parse/ConditionEvaluator.cpp
           parse/EscapeDecoder.cpp
           parse/FeatureScanner.cpp

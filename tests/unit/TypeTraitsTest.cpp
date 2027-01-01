@@ -319,6 +319,21 @@ int main() {
     std::cout << c.value << d.half << is_same(1, 1) << '\n';
 }
 )cpp", "451\n"},
+    {"IsInvocableRLooksAtWhatTheCallGives", Standard::Cpp17, std::nullopt, R"cpp(
+#include <iostream>
+#include <string>
+#include <type_traits>
+int half(double x) {
+    return static_cast<int>(x / 2);
+}
+int main() {
+    std::cout
+        << std::is_invocable_r_v<
+               int, decltype(half),
+               double> << std::is_invocable_r_v<void, decltype(half), int> << std::is_invocable_r_v<std::string, decltype(half), int> << std::is_invocable_r<int, decltype(half)>::value
+        << std::is_invocable_r<long, int (*)(double), float>::value;
+}
+)cpp", "11001"},
 };
 
 const Mistake kMistakes[] = {

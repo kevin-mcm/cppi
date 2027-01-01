@@ -11,7 +11,6 @@
 
 #include "library/LibraryParts.hpp"
 
-#include <algorithm>
 #include <array>
 #include <cctype>
 
@@ -19,47 +18,16 @@ namespace cppi::library {
 
 namespace {
 
-/// Words that only mean something with this part of the library.
-constexpr std::array<std::string_view, 40> kWords = {"adopt_lock",
-                                                     "atomic",
-                                                     "barrier",
-                                                     "call_once",
-                                                     "centi",
-                                                     "chrono",
-                                                     "chrono_literals",
-                                                     "cref",
-                                                     "cv_status",
-                                                     "deci",
-                                                     "defer_lock",
-                                                     "errc",
-                                                     "error_code",
-                                                     "giga",
-                                                     "jthread",
-                                                     "kilo",
-                                                     "latch",
-                                                     "lock",
-                                                     "lock_guard",
-                                                     "make_error_code",
-                                                     "mega",
-                                                     "memory_order",
-                                                     "micro",
-                                                     "milli",
-                                                     "mutex",
-                                                     "nano",
-                                                     "once_flag",
-                                                     "ratio",
-                                                     "ref",
-                                                     "reference_wrapper",
-                                                     "scoped_lock",
-                                                     "shared_lock",
-                                                     "stop_source",
-                                                     "stop_token",
-                                                     "system_error",
-                                                     "this_thread",
-                                                     "thread",
-                                                     "try_lock",
-                                                     "try_to_lock",
-                                                     "unique_lock"};
+constexpr auto kNames = std::to_array<std::string_view>({
+    "adopt_lock",  "atomic",      "barrier",    "call_once",    "centi",           "chrono", "chrono_literals",
+    "cv_status",   "deci",        "defer_lock", "errc",         "error_code",      "giga",   "jthread",
+    "kilo",        "latch",       "lock",       "lock_guard",   "make_error_code", "mega",   "memory_order",
+    "micro",       "milli",       "mutex",      "nano",         "once_flag",       "ratio",  "scoped_lock",
+    "shared_lock", "stop_source", "stop_token", "system_error", "this_thread",     "thread", "try_lock",
+    "try_to_lock", "unique_lock",
+});
+
+constexpr auto kUses = std::to_array({LibraryPart::Topic::Callables, LibraryPart::Topic::Pointers});
 
 constexpr std::string_view kSource = R"cppi(
 namespace std {
@@ -109,42 +77,6 @@ namespace std {
     private:
         error_code code_;
     };
-
-    // --- References that can be copied ---------------------------------------------------------
-
-    template <class T>
-    class reference_wrapper {
-    public:
-        using type = T;
-        reference_wrapper(T& object) : p_(&object) {}
-        T& get() const { return *p_; }
-        operator T&() const { return *p_; }
-        auto operator()() const { return (*p_)(); }
-        template <class A>
-        auto operator()(A a) const { return (*p_)(std::move(a)); }
-        template <class A, class B>
-        auto operator()(A a, B b) const { return (*p_)(std::move(a), std::move(b)); }
-
-    private:
-        T* p_;
-    };
-    template <class T>
-    class __const_reference {
-    public:
-        using type = T;
-        __const_reference(const T& object) : p_(&object) {}
-        const T& get() const { return *p_; }
-        operator const T&() const { return *p_; }
-
-    private:
-        const T* p_;
-    };
-    template <class T>
-    reference_wrapper<T> ref(T& object) { return reference_wrapper<T>(object); }
-    template <class T>
-    reference_wrapper<T> ref(reference_wrapper<T> object) { return object; }
-    template <class T>
-    __const_reference<T> cref(const T& object) { return __const_reference<T>(object); }
 
     // `__common<A, B>` names the type of a sum of an `A` and a `B` (the library has no decltype).
     template <class A, class B>
@@ -1421,20 +1353,20 @@ namespace std {
 }
 )cppi";
 
-/// Whole words; the families that share a beginning or an end (atomic_int, memory_order_relaxed,
-/// recursive_mutex, binary_semaphore, defer_lock_t); and the literals of <chrono>: 100ms, 2h, 5min.
+/// The families that share a beginning or an end (atomic_int, memory_order_relaxed, recursive_mutex,
+/// binary_semaphore, defer_lock_t) and the literals of <chrono>: 100ms, 2h, 5min.
 bool names(std::string_view word) noexcept {
     const bool duration = std::isdigit(static_cast<unsigned char>(word.front())) != 0 &&
                           std::string_view("hns").find(word.back()) != std::string_view::npos;
-    return duration || std::ranges::binary_search(kWords, word) || word.starts_with("atomic_") ||
-           word.starts_with("memory_order_") || word.starts_with("condition_variable") || word.ends_with("_mutex") ||
-           word.ends_with("_semaphore") || word.ends_with("_lock_t");
+    return duration || word.starts_with("atomic_") || word.starts_with("memory_order_") ||
+           word.starts_with("condition_variable") || word.ends_with("_mutex") || word.ends_with("_semaphore") ||
+           word.ends_with("_lock_t");
 }
 
 }  // namespace
 
 LibraryPart LibraryParts::concurrency() noexcept {
-    return {LibraryPart::Topic::Concurrency, kSource, names};
+    return {LibraryPart::Topic::Concurrency, kSource, kNames, names, kUses};
 }
 
 }  // namespace cppi::library
