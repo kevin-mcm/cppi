@@ -143,6 +143,13 @@ std::optional<ResolvedType> TypeResolver::resolve_spec(const ast::TypeSpec& spec
         out.type = TypeTable::kError;
         return out;
     }
+    if (spec.decltype_of) {
+        auto named = ctx_.expressions->decltype_of(*spec.decltype_of);
+        if (named) {
+            named->is_const = named->is_const || (spec.is_const && !ctx_.types.is_reference(named->type));
+        }
+        return named;
+    }
     if (spec.scope.empty()) {
         if (auto b = builtin(spec.name)) {
             out.type = *b;

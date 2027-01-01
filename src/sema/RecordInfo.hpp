@@ -101,6 +101,7 @@ struct RecordInfo {
     bool library = false;
     /// Declared `final`.
     bool is_final = false;
+    bool nodiscard = false;  ///< `struct [[nodiscard]] Result`: a warning where one that a function returns is not used
     /// The type of `&Class::function`: the function that it stands for (see DeclarationBinder::member_pointer).
     std::optional<std::uint32_t> member_function;
     /// Where it is declared.
@@ -110,6 +111,7 @@ struct RecordInfo {
     std::vector<BaseInfo> bases;                                             ///< direct bases, in declaration order
     std::map<std::string, std::vector<std::uint32_t>, std::less<>> methods;  ///< name -> function ids
     std::map<std::string, std::vector<std::uint32_t>, std::less<>> method_templates;  ///< name -> template ids
+    std::map<std::string, ast::Access, std::less<>> taken;  ///< `using Base::grow;`: the access that it has here
     std::vector<std::uint32_t> constructors;  ///< including the implicit copy and move constructors, if written
     /// The implicit default constructor, written when `new` needs one (see
     /// DeclarationBinder::implicit_default_constructor). Not in `constructors`.

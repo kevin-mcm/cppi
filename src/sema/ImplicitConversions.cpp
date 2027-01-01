@@ -64,7 +64,7 @@ Conv narrowing(TypeKind to) {
 }  // namespace
 
 ScalarKind ImplicitConversions::scalar_kind(const TypeTable& types, TypeRef type) {
-    switch (types.kind(type)) {
+    switch (types.kind(types.value_type(type))) {
         case TypeKind::Long: return ScalarKind::Int64;
         case TypeKind::ULong: return ScalarKind::UInt64;
         case TypeKind::UInt: return ScalarKind::UInt32;
@@ -92,7 +92,7 @@ TypeRef ImplicitConversions::promoted(TypeRef type) const {
         case TypeKind::UChar:
         case TypeKind::Short:
         case TypeKind::UShort: return TypeTable::kInt;
-        case TypeKind::Enum: return types_.is_scoped_enum(type) ? type : TypeTable::kInt;
+        case TypeKind::Enum: return types_.is_scoped_enum(type) ? type : promoted(types_.value_type(type));
         default: return type;
     }
 }
@@ -138,7 +138,10 @@ ConversionRank ImplicitConversions::rank(const BExpr& from, TypeRef to) const {
         return ConversionRank::None;
     }
     if (types_.is_arithmetic(to) && types_.is_arithmetic(f)) {
-        if (tk == TypeKind::Int && promoted(f) == TypeTable::kInt) {
+        if (fk == TypeKind::Enum && types_.enum_info(f).fixed && types_.value_type(f) == to) {
+            return ConversionRank::EnumValue;
+        }
+        if (promoted(f) == to) {
             return ConversionRank::Promotion;
         }
         return ConversionRank::Conversion;
@@ -188,8 +191,8 @@ BExprPtr ImplicitConversions::wrap(BExprPtr expr, Conv conv, TypeRef to) {
 }
 
 BExprPtr ImplicitConversions::arithmetic(BExprPtr expr, TypeRef to) const {
-    const TypeKind fk = types_.kind(expr->type);
-    const TypeKind tk = types_.kind(to);
+    const TypeKind fk = types_.kind(types_.value_type(expr->type));
+    const TypeKind tk = types_.kind(types_.value_type(to));
 
     if (auto* c = std::get_if<BConst>(&expr->node)) {  // constant folding
         std::int64_t bits = c->bits;
@@ -218,8 +221,8 @@ BExprPtr ImplicitConversions::arithmetic(BExprPtr expr, TypeRef to) const {
 }
 
 BExprPtr ImplicitConversions::runtime_arithmetic(BExprPtr expr, TypeRef to) const {
-    const TypeKind fk = types_.kind(expr->type);
-    const TypeKind tk = types_.kind(to);
+    const TypeKind fk = types_.kind(types_.value_type(expr->type));
+    const TypeKind tk = types_.kind(types_.value_type(to));
     if (tk == TypeKind::Bool) {
         return wrap(std::move(expr), fk == TypeKind::Double ? Conv::DoubleToBool : Conv::IntToBool, to);
     }

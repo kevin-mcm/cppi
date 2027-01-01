@@ -14,6 +14,7 @@
 #include "sema/Nesting.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "sema/TypeResolver.hpp"
+#include "sema/UsingBinder.hpp"
 #include "support/DiagnosticFactory.hpp"
 #include "support/Overloaded.hpp"
 
@@ -49,6 +50,12 @@ bool has_effect(const BExpr& e) {
             [](const auto&) { return false; },
         },
         e.node);
+}
+
+/// The call whose result `e` is, or nullptr.
+const BCall* result_of(const BExpr& e) {
+    const auto* const reference = std::get_if<BDeref>(&e.node);
+    return std::get_if<BCall>(reference != nullptr ? &reference->pointer->node : &e.node);
 }
 
 /// A `break` that can run and leaves the statement `s` is part of: not one
@@ -242,13 +249,18 @@ void StatementBinder::bind_other(const ast::Stmt& stmt, std::vector<BStmt>*& out
                        if (!at_top_level(range, "namespace")) {
                            return;
                        }
+                       Scope& around = ctx_.symbols.current();
                        ctx_.symbols.enter_namespace(ns.name, ns.name_range);
+                       if (ns.is_inline) {
+                           around.add_using(&ctx_.symbols.current());
+                       }
                        for (const auto& inner : ns.body) {
                            bind(inner, out);
                        }
                        ctx_.symbols.leave_namespace();
                    },
-                   [&](const ast::UsingDecl& u) { bind_using(u, range); },
+                   [&](const ast::UsingDecl& u) { UsingBinder(ctx_).bind(u, range); },
+                   [&](const ast::NamespaceAlias& alias) { UsingBinder(ctx_).bind(alias, range); },
                    [&](const ast::ConceptDef& c) { reject(c.name_range, "concept without template"); },
                    [&](const ast::Unsupported& u) { ctx_.features.explain(u, range); },
                    [](const auto&) {},  // the rest: see bind()
@@ -281,28 +293,6 @@ void StatementBinder::bind_jump(bool is_break, SourceRange range, std::vector<BS
         return;
     }
     out.push_back(is_break ? wrap(range, BBreak{}) : wrap(range, BContinue{}));
-}
-
-void StatementBinder::bind_using(const ast::UsingDecl& u, SourceRange range) {
-    if (u.directive) {
-        std::vector<std::string> path = u.scope;
-        path.push_back(u.name);
-        Scope* ns = ctx_.symbols.find_namespace(path);
-        if (ns == nullptr) {
-            ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
-            return;
-        }
-        ctx_.symbols.current().add_using(ns);
-        return;
-    }
-    Symbol* target = ctx_.symbols.lookup_qualified(u.scope, u.name);
-    if (target == nullptr) {
-        ctx_.report(DiagnosticFactory::unknown_identifier(range, u.name, std::nullopt));
-        return;
-    }
-    if (ctx_.symbols.current().add(u.name, *target) == nullptr) {
-        ctx_.report(DiagnosticFactory::redefinition(range, u.name));
-    }
 }
 
 bool StatementBinder::bind_in_place(const ast::CallExpr& call, SourceRange range, std::vector<BStmt>& out) {
@@ -375,6 +365,16 @@ void StatementBinder::bind_expression(const ast::ExprStmt& s, SourceRange range,
         ctx_.report(DiagnosticFactory::expression_has_no_effect(range));
         drop_temporaries(mark);
         return;
+    }
+    const bool converted =
+        std::holds_alternative<ast::CastExpr>(s.expr.node);  // `(void)f();` says that it is on purpose
+    if (const BCall* const call = converted ? nullptr : result_of(*e);
+        call != nullptr && !call->indirect && ctx_.library_depth == 0) {
+        const FunctionInfo& fn = ctx_.functions[call->function];
+        if (fn.attributes.nodiscard ||
+            (ctx_.types.is_record(fn.return_type) && ctx_.types.record(fn.return_type).nodiscard)) {
+            ctx_.report(DiagnosticFactory::unused_result(e->range, fn.display));
+        }
     }
     add_expression(std::move(e), range, out);
     for (auto& cleanup : release_temporaries(mark)) {
@@ -799,7 +799,22 @@ void StatementBinder::bind_range_for_class(const ast::RangeForStmt& s, BExprPtr 
 void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out) {
     FunctionContext& fn = *ctx_.fn;
     fn.deduce_return = false;
+    fn.deduced = true;
     const std::size_t mark = fn.temporaries.size();
+    const ast::FunctionDecl* const decl = ctx_.functions[fn.function].decl;
+    if (decl != nullptr && s.value && (decl->return_type.decltype_auto || !decl->declarator.parts.empty())) {
+        const auto type = deduced_return(*decl, *s.value);
+        if (!type) {
+            return;
+        }
+        fn.return_type = *type;
+        ctx_.functions[fn.function].return_type = *type;
+        if (ctx_.types.is_record(*type)) {
+            fn.result_slot = fn.frame.allocate(1);  // define_body() makes it a parameter
+        }
+        bind_return(s, range, out);
+        return;
+    }
     BExprPtr value;
     if (s.value) {
         value = ctx_.expressions->bind(*s.value);
@@ -822,6 +837,31 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
         add_expression(std::exchange(value, nullptr), range, out);
     }
     add_return(std::move(value), mark, range, out);
+}
+
+std::optional<TypeRef> StatementBinder::deduced_return(const ast::FunctionDecl& decl, const ast::Expr& value) {
+    TypeTable& types = ctx_.types;
+    if (decl.return_type.decltype_auto) {
+        const auto type = ctx_.expressions->decltype_of(value);
+        return type ? std::optional(type->type) : std::nullopt;
+    }
+    auto bound = ctx_.expressions->bind_unevaluated(value);
+    if (!bound) {
+        return std::nullopt;
+    }
+    const bool is_const = bound->is_const || decl.return_type.is_const;
+    switch (decl.declarator.parts.front().kind) {
+        case ast::DeclaratorKind::Reference: return types.reference_to(bound->type, is_const);
+        case ast::DeclaratorKind::RvalueReference:
+            return types.reference_to(bound->type, is_const, !bound->lvalue || bound->expiring);
+        default: break;
+    }
+    bound = ctx_.expressions->to_rvalue(std::move(bound));
+    if (!types.is_pointer(bound->type)) {
+        ctx_.report(DiagnosticFactory::cannot_convert(value.range, types.name(bound->type), "auto*"));
+        return std::nullopt;
+    }
+    return bound->type;
 }
 
 void StatementBinder::add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out) {
@@ -928,6 +968,11 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
                 finish(nullptr);
             }
         } else if (auto value = ctx_.expressions->bind(*s.value)) {
+            if (fn.deduced && value->type != ret) {
+                ctx_.report(DiagnosticFactory::return_type_mismatch(s.value->range, info.display, types.name(ret),
+                                                                    types.name(value->type)));
+                return;
+            }
             return_record(std::move(value), mark, range, out);
         }
         return;
@@ -945,7 +990,8 @@ void StatementBinder::bind_return(const ast::ReturnStmt& s, SourceRange range, s
     if (!value) {
         return;
     }
-    if (ctx_.conversions.rank(*value, ret) == ConversionRank::None || types.is_record(value->type)) {
+    if (ctx_.conversions.rank(*value, ret) == ConversionRank::None || types.is_record(value->type) ||
+        (fn.deduced && value->type != ret)) {
         ctx_.report(DiagnosticFactory::return_type_mismatch(s.value->range, info.display, types.name(ret),
                                                             types.name(value->type)));
         return;
@@ -984,6 +1030,11 @@ void StatementBinder::bind_switch(const ast::SwitchStmt& s, SourceRange range, s
         cond_type = types.is_scoped_enum(cond->type) ? cond->type : ctx_.conversions.promoted(cond->type);
         auto converted = ctx_.conversions.convert(std::make_unique<BExpr>(std::move(*cond)), cond_type);
         cond = std::move(*converted);
+    }
+
+    std::vector<BStmt>* before = &outer.statements;
+    for (const ast::Stmt& declaration : s.declarations) {  // `using enum Color;`
+        bind(declaration, before);
     }
 
     BSwitch node;

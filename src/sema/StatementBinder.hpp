@@ -77,8 +77,6 @@ private:
     void bind_nested_block(const ast::Block& block, SourceRange range, std::vector<BStmt>& out);
     /// `break` or `continue`.
     void bind_jump(bool is_break, SourceRange range, std::vector<BStmt>& out) const;
-    /// `using std::cout;` or `using namespace std;`.
-    void bind_using(const ast::UsingDecl& u, SourceRange range);
     /// `if` / `if constexpr`.
     void bind_if(const ast::IfStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// Adds a bound `if` to `out`, in the block of what its condition declares (`outer`).
@@ -98,6 +96,8 @@ private:
     void bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// The first `return` of a lambda without `-> T` or an `auto` function: it decides the type.
     void bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
+    /// The type that `decl`, which returns `auto&`, `auto*` or `decltype(auto)`, gets from `return value;`.
+    [[nodiscard]] std::optional<TypeRef> deduced_return(const ast::FunctionDecl& decl, const ast::Expr& value);
     /// Adds the evaluation of `value` to `out`.
     static void add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out);
     /// Where the function being bound builds the record it returns.

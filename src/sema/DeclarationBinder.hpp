@@ -133,6 +133,9 @@ public:
 
     /// Creates a function entry (FunctionInfo + empty BoundFunction).
     std::uint32_t add_function(FunctionInfo info);
+    /// Adds to class `record` a constructor that is not written: the one that `info` inherits or, if it
+    /// inherits none, a default constructor.
+    void add_implicit_constructor(std::uint32_t record, FunctionInfo info, SourceRange range);
     /// The body of a defaulted operator== or operator<=> (C++20), written as
     /// statements and bound like the player's code; null after an error.
     const std::vector<ast::Stmt>* synthesize_comparison(std::uint32_t id);
@@ -174,6 +177,11 @@ private:
         /// Parameters.
         std::vector<ParamInfo> params;
     };
+    /// True if the value of `expr` is not known until the program runs: it calls a function that is not
+    /// `constexpr`, or reads a variable that can change.
+    [[nodiscard]] bool varies(const BExpr& expr) const;
+    /// Declares an enum, or finds it if it is declared already; nullopt after reporting an error.
+    [[nodiscard]] std::optional<TypeRef> declare_enum(const ast::EnumDef& def);
     /// Resolves the return and parameter types of `decl`. Constructors and
     /// destructors have no return type (`constructor_like`).
     /// @param decl             The declaration.
@@ -184,6 +192,8 @@ private:
     [[nodiscard]] std::optional<Signature> resolve_signature(const ast::FunctionDecl& decl, bool constructor_like,
                                                              bool deduced_return = false,
                                                              std::optional<std::uint32_t> outside_of = std::nullopt);
+    /// The type that `decl` says it returns; nullopt after reporting why it is invalid.
+    [[nodiscard]] std::optional<TypeRef> return_type_of(const ast::FunctionDecl& decl);
     /// Declares `decl` in the current namespace, and defines it if it has a body. `known`: it has to be
     /// declared there already (`void farm::grow() { ... }`).
     void declare_function(const ast::FunctionDecl& decl, bool known);

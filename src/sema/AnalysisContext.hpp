@@ -181,6 +181,7 @@ public:
     FunctionContext* script = nullptr;
     std::set<std::uint32_t> called;  ///< user functions some call targets (undefined ones are errors)
     int nesting = 0;                 ///< constructs being bound inside one another (see Nesting)
+    int unevaluated = 0;             ///< > 0 in `sizeof` and `decltype`: what they name is not run
     int library_depth = 0;           ///< > 0 while binding the standard library prelude
     SourceRange library_site;        ///< the player's code that caused the current library binding
     /// The library template instance that code used ("std::sort<P>"), if any.

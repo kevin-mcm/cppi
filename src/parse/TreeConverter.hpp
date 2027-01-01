@@ -47,6 +47,16 @@ private:
     [[nodiscard]] ast::Stmt make_stmt(TSNode node, Node payload) const;
     /// An Unsupported statement explaining which features `node` uses.
     [[nodiscard]] ast::Stmt unsupported_stmt(TSNode node) const;
+    /// `namespace farm::animals { ... }`, `inline namespace v2 { ... }`, `namespace { ... }`.
+    [[nodiscard]] std::optional<ast::Stmt> convert_namespace(TSNode node) const;
+    /// The names in `farm::animals`.
+    [[nodiscard]] std::vector<std::string> namespace_path(TSNode node) const;
+    /// `using namespace std;`, `using std::swap;`, `using enum Color;`.
+    [[nodiscard]] std::optional<ast::Stmt> convert_using(TSNode node) const;
+    /// `if (int n = count(); n > 3)` (C++17): a block with what `holder` declares first, and then `stmt`.
+    [[nodiscard]] ast::Stmt with_initializer(TSNode node, TSNode holder, ast::Stmt stmt) const;
+    /// The attributes of a declaration that change what is reported.
+    [[nodiscard]] ast::Attributes convert_attributes(TSNode node) const;
     /// The body of an `if`, a loop, etc. as one statement (several become a block).
     [[nodiscard]] ast::StmtPtr convert_child_statement(TSNode node) const;
     /// `{ ... }`.
@@ -111,6 +121,8 @@ private:
     [[nodiscard]] std::optional<ast::VarDeclarator> convert_var_declarator(TSNode node) const;
     /// A function declaration from its declaration node and function declarator.
     [[nodiscard]] std::optional<ast::FunctionDecl> convert_function_decl(TSNode node, TSNode declarator) const;
+    /// `-> std::vector<T>&` after the parameters: the return type of `fn`; false if unsupported.
+    [[nodiscard]] bool convert_trailing_return(TSNode node, ast::FunctionDecl& fn) const;
     /// The name of a function declarator (`f`, `~T`, `operator+`); false if unsupported.
     bool name_function(TSNode name, ast::FunctionDecl& fn) const;
     /// A complete type as written in a cast, `sizeof` or a template argument.

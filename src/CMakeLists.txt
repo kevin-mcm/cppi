@@ -62,6 +62,7 @@ target_sources(
           sema/TemplateEngine.cpp
           sema/TypeResolver.cpp
           sema/TypeTable.cpp
+          sema/UsingBinder.cpp
           support/CppIdentifier.cpp
           support/DiagCode.cpp
           support/Diagnostic.cpp

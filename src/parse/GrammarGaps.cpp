@@ -66,13 +66,37 @@ std::size_t after_qualified_name(Tokens tokens, std::size_t at) {
 }  // namespace
 
 std::optional<std::string> GrammarGaps::fill(std::string_view source) {
-    if (source.find("typename") == std::string_view::npos) {
+    const bool attributes =
+        source.find("[[") != std::string_view::npos && source.find("enum") != std::string_view::npos;
+    if (!attributes && source.find("typename") == std::string_view::npos) {
         return std::nullopt;
     }
     PpLexer lexer(source);
     std::vector<PpToken> tokens = lexer.run();
     std::erase_if(tokens, [](const PpToken& token) { return token.kind == PpKind::Newline; });
     std::optional<std::string> filled;
+    const auto blank = [&](const PpToken& first, const PpToken& last) {
+        if (!filled) {
+            filled = std::string(source);
+        }
+        std::fill(filled->begin() + first.begin, filled->begin() + last.end, ' ');
+    };
+    bool in_enum = false;  // `enum class [[nodiscard]] Crop { Corn, Wheat [[deprecated]] = 3 };`
+    for (std::size_t i = 0; attributes && i + 1 < tokens.size(); ++i) {
+        if (tokens[i].named("enum")) {
+            in_enum = true;
+        } else if (tokens[i].is("}") || tokens[i].is(";")) {
+            in_enum = false;
+        } else if (in_enum && tokens[i].is("[") && tokens[i + 1].is("[")) {
+            const std::size_t first = i;
+            while (i + 1 < tokens.size() && !(tokens[i].is("]") && tokens[i + 1].is("]"))) {
+                ++i;
+            }
+            if (i + 1 < tokens.size()) {
+                blank(tokens[first], tokens[++i]);
+            }
+        }
+    }
     for (std::size_t i = 1; i < tokens.size(); ++i) {
         // `typename T::type()` creates a value: the grammar only knows the word in declarations.
         if (!tokens[i].named("typename") || tokens[i - 1].is("<")) {
@@ -82,10 +106,7 @@ std::optional<std::string> GrammarGaps::fill(std::string_view source) {
         if (next == i + 1 || next >= tokens.size() || !(tokens[next].is("(") || tokens[next].is("{"))) {
             continue;
         }
-        if (!filled) {
-            filled = std::string(source);
-        }
-        std::fill(filled->begin() + tokens[i].begin, filled->begin() + tokens[i].end, ' ');
+        blank(tokens[i], tokens[i]);
     }
     return filled;
 }

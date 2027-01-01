@@ -76,10 +76,19 @@ public:
     /// True if destroying an object of `type` runs code (a destructor somewhere).
     [[nodiscard]] bool needs_destruction(TypeRef type) const;
 
+    /// A constructor of a base class, and its arguments.
+    struct Inherited {
+        /// The constructor.
+        std::uint32_t constructor = 0;
+        /// What it is given: the parameters of the one that inherits it.
+        std::vector<BExprPtr> args;
+    };
     /// Runs the constructors of `record`'s bases and members for the
     /// constructor `fn` (its initializer list), then nothing else: the body
     /// follows. `self` is `*this`.
-    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out);
+    /// @param inherited For a constructor that `using Base::Base;` declares: what it gives to the base's.
+    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out,
+                           Inherited* inherited = nullptr);
     /// Body of an implicit copy constructor (move constructor, if `move`):
     /// copies (moves) every base and member from `*other` (members run their own).
     bool copy_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out);
@@ -111,8 +120,9 @@ private:
     /// Initializes the virtual bases of a complete object of `record`.
     bool init_virtual_bases(const BExpr& target, std::uint32_t record, SourceRange range, std::vector<BStmt>& out);
     /// Runs a constructor of a base class on a base subobject (no headers).
+    /// @param only The constructor, if it is known already: else the arguments choose one.
     bool construct_base(BExprPtr target, std::uint32_t base_record, std::vector<BExprPtr> args, SourceRange range,
-                        std::vector<BStmt>& out);
+                        std::vector<BStmt>& out, std::optional<std::uint32_t> only = std::nullopt);
 
     /// A bound statement holding `node`.
     static BStmt stmt(SourceRange range, auto node) {

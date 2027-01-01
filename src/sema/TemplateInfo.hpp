@@ -36,10 +36,13 @@ struct TemplateInfo {
     /// `[](auto x) { ... }`: the call operator of a generic lambda. Its
     /// parameters are named auto#0, auto#1... in order of appearance.
     bool generic_lambda = false;
-    bool lambda_const = true;    ///< not `mutable`
-    bool lambda_deduce = false;  ///< return type deduced from the body
+    bool lambda_const = true;      ///< not `mutable`
+    bool lambda_deduce = false;    ///< return type deduced from the body
+    std::size_t lambda_autos = 0;  ///< how many of its parameters are `auto`: the last ones of `params`
     /// A class template.
     bool is_class = false;
+    /// `template <class T> using Grid = std::vector<std::vector<T>>;`: the type that it stands for.
+    const ast::TypeDesc* alias = nullptr;
     // C++20 constraints: a concept, or the constraints a template's arguments must meet.
     /// A concept.
     bool is_concept = false;
@@ -63,7 +66,7 @@ struct TemplateInfo {
     /// `friend class Box<int>;`: the instances, which may not exist yet, that a class names as friends.
     std::vector<std::pair<std::vector<TypeRef>, std::uint32_t>> friend_instances;
     std::map<std::vector<TypeRef>, std::uint32_t> functions;  ///< instance args -> function id
-    std::map<std::vector<TypeRef>, TypeRef> classes;          ///< instance args -> record type
+    std::map<std::vector<TypeRef>, TypeRef> classes;          ///< instance args -> record type (or alias's type)
 };
 
 }  // namespace cppi::sema

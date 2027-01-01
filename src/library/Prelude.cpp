@@ -786,7 +786,15 @@ constexpr std::string_view kSource = R"cpp(
             __cppi_check_index(0, size_);
             return data_[0];
         }
+        const T& front() const {
+            __cppi_check_index(0, size_);
+            return data_[0];
+        }
         T& back() {
+            __cppi_check_index(size_ - 1, size_);
+            return data_[size_ - 1];
+        }
+        const T& back() const {
             __cppi_check_index(size_ - 1, size_);
             return data_[size_ - 1];
         }
@@ -997,6 +1005,8 @@ constexpr std::string_view kSource = R"cpp(
         }
         T& front() { return (*this)[0]; }
         T& back() { return (*this)[N - 1]; }
+        const T& front() const { return (*this)[0]; }
+        const T& back() const { return (*this)[N - 1]; }
         T* begin() { return __elems; }
         T* end() { return __elems + N; }
         const T* begin() const { return __elems; }
@@ -1821,9 +1831,22 @@ constexpr std::string_view kSource = R"cpp(
         E error_;
     };
 
+    template <class T>
+    T&& declval();  // only for what is not run: decltype(declval<T>().size())
+
+    // __underlying<E> names the type of the values of an enum.
     template <class E>
-    int to_underlying(E e) {
-        return static_cast<int>(e);
+    struct __underlying;
+    template <class E>
+    using underlying_type_t = __underlying<E>;
+    template <class E>
+    struct underlying_type {
+        using type = __underlying<E>;
+    };
+
+    template <class E>
+    __underlying<E> to_underlying(E e) {
+        return static_cast<__underlying<E>>(e);
     }
 
     // --- std::variant (C++17): up to four alternatives -------------------------------------

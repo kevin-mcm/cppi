@@ -62,6 +62,8 @@ struct Symbol {
     bool global = false;
     /// Variable: a reference (the slot holds an address).
     bool reference = false;
+    bool rvalue_reference = false;  ///< Variable: declared `T&&`, which only `decltype` tells from `T&`
+    bool copied = false;            ///< Variable: a class received by value; the slot points to the caller's copy
     /// Variable: first cell in its frame or the global area.
     std::uint32_t offset = 0;
     std::optional<std::int64_t> constant;  ///< value of a const variable with a constant initializer

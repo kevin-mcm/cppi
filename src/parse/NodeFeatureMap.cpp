@@ -55,12 +55,12 @@ constexpr Entry kTable[] = {
     {"initializer_list", Feature::Arrays},
 
     {"string_literal", Feature::Strings},
-    {"raw_string_literal", Feature::Strings},
+    {"raw_string_literal", Feature::RawStrings},
     {"concatenated_string", Feature::Strings},
     {"char_literal", Feature::Strings},
 
     {"struct_specifier", Feature::Structs},
-    {"union_specifier", Feature::Structs},
+    {"union_specifier", Feature::Unions},
     {"field_expression", Feature::Structs},
 
     {"class_specifier", Feature::Classes},
@@ -80,12 +80,11 @@ constexpr Entry kTable[] = {
     {"reference_declarator", Feature::References},
     {"abstract_reference_declarator", Feature::References},
 
-    {"template_declaration", Feature::Templates},
     {"template_type", Feature::Templates},
     {"template_method", Feature::Templates},
 
     {"namespace_definition", Feature::Namespaces},
-    {"using_declaration", Feature::Namespaces},
+    {"namespace_alias_definition", Feature::Namespaces},
 
     {"try_statement", Feature::Exceptions},
     {"throw_statement", Feature::Exceptions},
@@ -98,13 +97,19 @@ constexpr Entry kTable[] = {
     {"preproc_if", Feature::Preprocessor},
     {"preproc_call", Feature::Preprocessor},
 
-    {"placeholder_type_specifier", Feature::Auto},
     {"for_range_loop", Feature::RangeFor},
     {"lambda_expression", Feature::Lambdas},
     {"nullptr", Feature::Nullptr},
     {"static_assert_declaration", Feature::StaticAssert},
     {"alias_declaration", Feature::TypeAliases},
     {"user_defined_literal", Feature::UserDefinedLiterals},
+    {"decltype", Feature::Decltype},
+    {"attribute_declaration", Feature::Attributes},
+    {"variadic_type_parameter_declaration", Feature::VariadicTemplates},
+    {"variadic_parameter_declaration", Feature::VariadicTemplates},
+    {"parameter_pack_expansion", Feature::VariadicTemplates},
+    {"fold_expression", Feature::FoldExpressions},
+    {"init_statement", Feature::IfInitializers},
 
     {"structured_binding_declarator", Feature::StructuredBindings},
 
@@ -128,6 +133,41 @@ bool has_child_of_kind(TSNode node, std::string_view kind) noexcept {
         }
     }
     return false;
+}
+
+/// The child of `node` in a field of the grammar; null if it has none.
+TSNode field_of(TSNode node, std::string_view name) noexcept {
+    return ts_node_child_by_field_name(node, name.data(), static_cast<std::uint32_t>(name.size()));
+}
+
+/// `template <> ...`, `template <class T> struct Box<T*> ...`, `template <class T> T pi = ...`.
+Feature template_feature(TSNode node) noexcept {
+    const TSNode params = field_of(node, "parameters");
+    if (!ts_node_is_null(params) && ts_node_named_child_count(params) == 0) {
+        return Feature::TemplateSpecialization;
+    }
+    const std::uint32_t count = ts_node_named_child_count(node);
+    const TSNode inner = count > 0 ? ts_node_named_child(node, count - 1) : TSNode{};
+    if (ts_node_is_null(inner)) {
+        return Feature::Templates;
+    }
+    const std::string_view kind = kind_of(inner);
+    if (kind == "struct_specifier" || kind == "class_specifier") {
+        const TSNode name = field_of(inner, "name");
+        return !ts_node_is_null(name) && kind_of(name) == "template_type" ? Feature::TemplateSpecialization
+                                                                          : Feature::Templates;
+    }
+    if (kind == "declaration") {
+        TSNode declarator = field_of(inner, "declarator");
+        if (!ts_node_is_null(declarator) && kind_of(declarator) == "init_declarator") {
+            declarator = field_of(declarator, "declarator");
+        }
+        if (!ts_node_is_null(declarator) &&
+            (kind_of(declarator) == "identifier" || kind_of(declarator) == "template_function")) {
+            return Feature::VariableTemplates;  // `int Box<T>::count = 0;` is a static member
+        }
+    }
+    return Feature::Templates;
 }
 
 bool is_floating_literal(std::string_view text) noexcept {
@@ -164,21 +204,44 @@ std::optional<Feature> NodeFeatureMap::feature_of(TSNode node, std::string_view 
         const bool literal = text_of(node, source).find('"') != std::string_view::npos;
         return literal ? std::optional<Feature>(Feature::UserDefinedLiterals) : std::nullopt;
     }
-    if (kind == "enum_specifier") {
-        return (has_child_of_kind(node, "class") || has_child_of_kind(node, "struct")) ? Feature::EnumClass
-                                                                                       : Feature::Enums;
+    if (kind == "enum_specifier") {  // `enum Color : char` came with enum class
+        const bool modern = has_child_of_kind(node, "class") || has_child_of_kind(node, "struct") ||
+                            !ts_node_is_null(field_of(node, "base"));
+        return modern ? Feature::EnumClass : Feature::Enums;
     }
     if (kind == "type_qualifier") {
         const auto text = text_of(node, source);
-        if (text == "constexpr" || text == "consteval" || text == "constinit") {
+        if (text == "constexpr" || text == "consteval") {
             return Feature::Constexpr;
         }
-        return std::nullopt;
+        return text == "constinit" ? std::optional<Feature>(Feature::Constinit) : std::nullopt;
+    }
+    if (kind == "template_declaration") {
+        return template_feature(node);
+    }
+    if (kind == "using_declaration") {
+        return has_child_of_kind(node, "enum") ? Feature::UsingEnum : Feature::Namespaces;
+    }
+    const auto inside = [&](std::string_view around, Feature feature) {
+        const TSNode parent = ts_node_parent(node);
+        return !ts_node_is_null(parent) && kind_of(parent) == around ? std::optional<Feature>(feature) : std::nullopt;
+    };
+    if (kind == "trailing_return_type") {  // a lambda's is part of it
+        return inside("function_declarator", Feature::TrailingReturnTypes);
+    }
+    if (kind == "nested_namespace_specifier") {  // not in `namespace fa = farm::animals;`
+        return inside("namespace_definition", Feature::NestedNamespaces);
+    }
+    if (kind == "template_parameter_list") {
+        return inside("lambda_expression", Feature::TemplateLambdas);
     }
     if (kind == "number_literal") {
         return number_literal_feature(text_of(node, source));
     }
     if (kind == "placeholder_type_specifier") {
+        if (has_child_of_kind(node, "decltype")) {  // `decltype(auto)`: the word inside says it
+            return std::nullopt;
+        }
         // `void f(auto x)`: an abbreviated function template (C++20); `auto x = 1;` is C++11.
         const TSNode param = ts_node_parent(node);
         const TSNode list = ts_node_is_null(param) ? param : ts_node_parent(param);
@@ -186,6 +249,12 @@ std::optional<Feature> NodeFeatureMap::feature_of(TSNode node, std::string_view 
         if (!ts_node_is_null(declarator) && kind_of(param) == "parameter_declaration" &&
             kind_of(declarator) == "function_declarator") {
             return Feature::Concepts;
+        }
+        // `auto area() -> double`: the type is written, only after the parameters.
+        const TSNode function = ts_node_is_null(param) ? param : field_of(param, "declarator");
+        if (!ts_node_is_null(function) && kind_of(function) == "function_declarator" &&
+            has_child_of_kind(function, "trailing_return_type")) {
+            return std::nullopt;
         }
         return Feature::Auto;
     }
@@ -216,8 +285,10 @@ std::optional<Feature> NodeFeatureMap::feature_of(TSNode node, std::string_view 
         // static_cast<int>(x) is a cast, not a template.
         const TSNode name = ts_node_child_by_field_name(node, "name", 4);
         const auto spelling = ts_node_is_null(name) ? std::string_view{} : text_of(name, source);
-        if (spelling == "static_cast" || spelling == "dynamic_cast" || spelling == "const_cast" ||
-            spelling == "reinterpret_cast") {
+        if (spelling == "dynamic_cast") {
+            return Feature::DynamicCast;
+        }
+        if (spelling == "static_cast" || spelling == "const_cast" || spelling == "reinterpret_cast") {
             return Feature::Operators;
         }
         return Feature::Templates;

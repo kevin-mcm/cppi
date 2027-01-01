@@ -370,6 +370,19 @@ Diagnostic DiagnosticFactory::template_too_deep(SourceRange range, const std::st
     return make(DiagCode::TemplateTooDeep, range, {{"template", name}});
 }
 
+Diagnostic DiagnosticFactory::unused_result(SourceRange range, const std::string& function) {
+    return make(DiagCode::UnusedResult, range, {{"function", function}}, Severity::Warning);
+}
+
+Diagnostic DiagnosticFactory::deprecated_function(SourceRange range, const std::string& function,
+                                                  const std::string& reason) {
+    std::vector<DiagArg> args{{"function", function}};
+    if (!reason.empty()) {
+        args.push_back({"reason", reason});
+    }
+    return make(DiagCode::DeprecatedFunction, range, std::move(args), Severity::Warning);
+}
+
 Diagnostic DiagnosticFactory::constraints_not_satisfied(SourceRange range, std::string_view function,
                                                         std::optional<std::string> constraint) {
     std::vector<DiagArg> args{{"function", std::string(function)}};

@@ -34,11 +34,18 @@ void MemberLookup::search(std::uint32_t record, std::string_view name, ast::Acce
                                      heir.value_or(record)});
         return;
     }
+    const std::size_t first = found.size();
     for (const BaseInfo& base : info.bases) {
         // Private members of a base stay private to it; its public members
         // become as accessible as the inheritance allows.
         search(base.record, name, weaker(path_access, base.access),
                base.access == ast::Access::Private ? std::optional(record) : heir, found);
+    }
+    if (const auto taken = info.taken.find(name); taken != info.taken.end()) {  // `using Base::size;`
+        for (std::size_t i = first; i < found.size(); ++i) {
+            found[i].access = weaker(taken->second, path_access);
+            found[i].holder = taken->second == ast::Access::Private ? record : heir.value_or(record);
+        }
     }
 }
 

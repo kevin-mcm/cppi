@@ -200,8 +200,8 @@ std::uint32_t TypeTable::byte_size(TypeRef type) const {
         case TypeKind::Short:
         case TypeKind::UShort: return 2;
         case TypeKind::Int:
-        case TypeKind::UInt:
-        case TypeKind::Enum: return 4;
+        case TypeKind::UInt: return 4;
+        case TypeKind::Enum: return byte_size(enums_[t.decl].underlying);
         case TypeKind::Long:
         case TypeKind::ULong:
         case TypeKind::Double:
@@ -240,6 +240,17 @@ std::uint32_t TypeTable::integer_bits(TypeKind k) {
         case TypeKind::ULong: return 64;
         default: return 0;
     }
+}
+
+bool TypeTable::holds(TypeKind k, std::int64_t value) {
+    if (k == TypeKind::Bool) {
+        return value == 0 || value == 1;
+    }
+    const std::uint32_t bits = integer_bits(k);
+    if (is_unsigned_kind(k)) {
+        return value >= 0 && (bits >= 64 || value < (std::int64_t{1} << bits));
+    }
+    return bits >= 64 || (value >= -(std::int64_t{1} << (bits - 1)) && value < (std::int64_t{1} << (bits - 1)));
 }
 
 bool TypeTable::is_integral(TypeRef t) const {

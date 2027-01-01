@@ -204,6 +204,11 @@ public:
     [[nodiscard]] static Diagnostic designator_order(SourceRange range, const std::string& member);
     /// DiagCode::TemplateTooDeep (E0243); args: template.
     [[nodiscard]] static Diagnostic template_too_deep(SourceRange range, const std::string& name);
+    /// DiagCode::UnusedResult (E0244); warning; args: function.
+    [[nodiscard]] static Diagnostic unused_result(SourceRange range, const std::string& function);
+    /// DiagCode::DeprecatedFunction (E0245); warning; args: function, [reason].
+    [[nodiscard]] static Diagnostic deprecated_function(SourceRange range, const std::string& function,
+                                                        const std::string& reason);
 
     // --- 5xx undefined behavior ----------------------------------------------
     /// Any 5xx diagnostic whose only arguments are given here.

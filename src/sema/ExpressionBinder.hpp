@@ -14,6 +14,7 @@
 #include "sema/BoundTree.hpp"
 #include "sema/MemberLookup.hpp"
 #include "sema/Symbol.hpp"
+#include "sema/TypeResolver.hpp"
 
 #include "ast/Expr.hpp"
 
@@ -21,6 +22,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cppi::sema {
@@ -46,6 +48,14 @@ public:
     /// A condition (if, while, &&...): converted to bool.
     [[nodiscard]] BExprPtr bind_condition(const ast::Expr& expr);
 
+    /// The operand of `sizeof` or `decltype`: nothing of it is run.
+    BExprPtr bind_unevaluated(const ast::Expr& expr);
+    /// The type that `decltype(expr)` names, or nullopt after reporting why it is invalid.
+    std::optional<ResolvedType> decltype_of(const ast::Expr& expr);
+    /// True for the object that a call or `T(...)` makes: it ends with the expression.
+    [[nodiscard]] static bool makes_object(const BExpr& expr);
+    /// A parameter that is never given a value: `requires (T a) { a + a; }`, `auto f(T a) -> decltype(a + a)`.
+    void declare_parameter(const std::string& name, const ResolvedType& type);
     /// `expr` as an rvalue: scalars are loaded, arrays decay to pointers.
     [[nodiscard]] BExprPtr to_rvalue(BExprPtr expr);
     /// `rvalue` implicitly converted to `to` (through a conversion operator for
@@ -81,6 +91,9 @@ public:
 
     /// Member lookup, shared with the other binders.
     [[nodiscard]] MemberLookup& members() noexcept { return members_; }
+    /// The access of the member function `function`, which an object of class `found_in` has, and the class
+    /// that gives it: the one that declares it or, with `using Base::grow;`, `found_in`.
+    [[nodiscard]] std::pair<ast::Access, std::uint32_t> access_of(std::uint32_t function, std::uint32_t found_in) const;
     /// True if the code being bound can use a member of class `owner` declared with `access`.
     [[nodiscard]] bool may_use(ast::Access access, std::uint32_t owner) const {
         if (ctx_.fn == nullptr) {
@@ -229,6 +242,8 @@ private:
     std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr);
     /// `sizeof`.
     BExprPtr size_of(const ast::SizeofExpr& s, SourceRange range);
+    /// The type of the data member that `desc`, which reads like a type, names: `Point::x`.
+    std::optional<TypeRef> named_member(const ast::TypeDesc& desc);
     /// `new`.
     BExprPtr new_expr(const ast::NewExpr& n, SourceRange range);
     /// `delete` / `delete[]`.

@@ -134,6 +134,8 @@ struct BVar {
     bool global = false;
     /// A reference: the slot holds the referred object's address.
     bool reference = false;
+    bool rvalue_reference = false;         ///< declared `T&&`
+    bool copied = false;                   ///< a class received by value: see Symbol::copied
     std::uint32_t cells = 1;               ///< size of the object it denotes
     std::optional<std::int64_t> constant;  ///< const variable with a known value
     std::string name;                      ///< for messages

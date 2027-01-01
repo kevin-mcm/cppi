@@ -91,11 +91,16 @@ struct FunctionInfo {
         CopyAssignment,
         MoveAssignment,
         DefaultConstructor,
+        InheritedConstructor,
         EqualityComparison,
         ThreeWayComparison
     };
     /// Which implicit member function it is, if any.
     Implicit implicit = Implicit::None;
+    /// InheritedConstructor (`using Base::Base;`): the constructor of the base that it calls.
+    std::optional<std::uint32_t> inherited;
+    /// `[[nodiscard]]`, `[[deprecated]]`: in any of its declarations.
+    ast::Attributes attributes;
 
     // Templates: the instantiation this function came from
     /// The template it was instantiated from, if any.

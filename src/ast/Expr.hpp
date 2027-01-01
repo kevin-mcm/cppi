@@ -59,6 +59,9 @@ struct TypeSpec {
     std::shared_ptr<TypeSpec> auto_constraint;  ///< `std::integral auto` (C++20): the concept
     std::vector<TypeDesc> template_args;        ///< `Box<int>` -> {int}
     bool empty_args = false;                    ///< `Box<>`: all the arguments are the default ones
+    std::shared_ptr<Expr> decltype_of;          ///< `decltype(a + b)` (C++11): the expression; `name` is as written
+    bool decltype_auto = false;                 ///< `decltype(auto)` (C++14): an `auto` that keeps references
+    bool is_constinit = false;                  ///< `constinit` (C++20): its initial value has to be a constant
 };
 
 /// What one DeclaratorPart adds: `*`, `&`, `&&` or `[n]`.
@@ -400,6 +403,7 @@ struct Expr {
                  CallExpr, UnaryExpr, BinaryExpr, AssignExpr, IncDecExpr, ConditionalExpr, SubscriptExpr, MemberExpr,
                  CastExpr, SizeofExpr, InitList, ThisExpr, NewExpr, DeleteExpr, LambdaExpr, RequiresExpr, Unsupported>
         node;
+    bool parenthesized = false;  ///< `(x)`: only `decltype` tells it from `x`
 };
 
 }  // namespace cppi::ast

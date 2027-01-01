@@ -153,6 +153,10 @@ public:
     }
     /// Bits of an integer type (bool: 1; enums: 32); 0 for anything else.
     [[nodiscard]] static std::uint32_t integer_bits(TypeKind k);
+    /// True if an integer type of kind `k` has the value `value`.
+    [[nodiscard]] static bool holds(TypeKind k, std::int64_t value);
+    /// The type of the values of an enum (`unsigned char` in `enum E : unsigned char`); any other type, itself.
+    [[nodiscard]] TypeRef value_type(TypeRef t) const { return is_enum(t) ? enum_info(t).underlying : t; }
     /// Integral or double.
     [[nodiscard]] bool is_arithmetic(TypeRef t) const;
     /// Values that fit in one cell: arithmetic, enums, pointers, nullptr.

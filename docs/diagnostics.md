@@ -32,7 +32,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0202 | `argument-count-mismatch` | `function`, `expected`, `actual` | Wrong number of arguments. |
 | E0203 | `argument-type-mismatch` | `function`, `index`, `expected`, `actual` | An argument has the wrong type. `index` starts at 1. |
 | E0204 | `not-callable` | `name` | Something that is not a function is called (`East()`). |
-| E0205 | `integer-out-of-range` | `literal` | A number does not fit in 64 bits. |
+| E0205 | `integer-out-of-range` | `literal` | A number does not fit in 64 bits, or the value of an enumerator in the type of its enum. |
 | E0206 | `function-not-called` | `name` | A function is used without `()`. *Warning* if it is a statement (`harvest;`), error if it is a value. |
 | E0207 | `expression-has-no-effect` | — | *Warning*: a statement that does nothing (`42;`). |
 | E0208 | `redefinition` | `name` | A name is declared twice in the same scope. |
@@ -71,6 +71,8 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0241 | `narrowing` | `from`, `to` | A conversion inside braces that may lose information, which C++11 forbids: `int{2.5}`, `int a[] = {2.5};`, `std::vector<int> v = {1.5};`. From a floating type to an integer always, and between integer types or to a floating type unless the value is a constant that fits. Not before C++11. |
 | E0242 | `designator-order` | `member` | A C++20 designated initializer out of place: `{.y = 2, .x = 5}` (not in declaration order), `{.x = 1, .x = 2}` (repeated), or `{.x = 1, 2}` (some elements designated and some not). `member` is the designator. A designator naming no member is E0218. |
 | E0243 | `template-too-deep` | `template` | The instances of a template need one another without end (`template <class T> int g(T t) { Box<T> b; return g(b); }`), or too many: more than 1024 one after another, more than 10000 in all, or types more than 128 deep one inside another (`Box<Box<Box<int>>>` is 3 deep). The case that stops it is probably missing. With `auto` as the return type, which is known only after binding the body, about 100 one inside another fit. It is reported where the template asks for the next one, and the analysis ends there. |
+| E0244 | `unused-result` | `function` | *Warning*: the result of a `[[nodiscard]]` function, or of one that returns a `[[nodiscard]]` class, is not used (C++17). |
+| E0245 | `deprecated-function` | `function`, `[reason]` | *Warning*: a call to a `[[deprecated("reason")]]` function (C++14). |
 
 ## 3xx · Language features
 

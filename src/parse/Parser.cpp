@@ -266,7 +266,8 @@ std::optional<Parser::Repair> Parser::find_missing_token(std::string_view source
             continue;
         }
         const std::uint32_t count = ts_node_child_count(node);
-        if (count == 0 || is_comment(node) || kind_of(node) == "string_literal" || kind_of(node) == "char_literal") {
+        if (count == 0 || is_comment(node) || kind_of(node) == "string_literal" || kind_of(node) == "char_literal" ||
+            kind_of(node) == "raw_string_literal") {
             if (end > start && end >= window_start && end <= error_end) {
                 ends.push_back(end);
             }

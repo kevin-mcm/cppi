@@ -21,6 +21,8 @@ add_executable(
   unit/MemberTypesTest.cpp
   unit/FriendsTest.cpp
   unit/StaticLocalsTest.cpp
+  unit/SyntaxTest.cpp
+  unit/ProgramTableTest.cpp
   unit/ConcurrencyTest.cpp
   unit/ProgramTest.cpp
   unit/DiagnosticsTest.cpp

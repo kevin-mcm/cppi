@@ -6,6 +6,8 @@
 /// @author kevin-mcm <kevincardenasmiranda9@gmail.com>
 /// @date 2026-10-08
 
+#include "sema/TypeInfo.hpp"
+
 #include <cppi/TypeId.hpp>
 
 #include <cstdint>
@@ -24,6 +26,9 @@ struct EnumInfo {
     /// Enum name.
     std::string name;
     bool scoped = false;            ///< enum class (C++11)
+    bool fixed = false;             ///< the type of its values does not depend on them
+    bool complete = false;          ///< its enumerators are known: false for `enum class Color;`
+    TypeRef underlying = 4;         ///< the type of its values: TypeTable::kInt, unless it says another one
     Scope* home = nullptr;          ///< the namespace it was declared in (argument-dependent lookup)
     std::optional<TypeId> host_id;  ///< set for enums registered by the host
     /// Enumerators (name, value), in declaration order.

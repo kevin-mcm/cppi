@@ -213,10 +213,13 @@ void TreeConverter::convert_statement(TSNode node, std::vector<ast::Stmt>& out) 
     } else if (kind == "if_statement") {
         stmt = convert_if(node);
     } else if (kind == "while_statement") {
-        ast::WhileStmt w;
-        w.condition = convert_condition(field(node, "condition"));
-        w.body = convert_child_statement(field(node, "body"));
-        stmt = make_stmt(node, std::move(w));
+        const TSNode condition = field(node, "condition");
+        if (!has_field(condition, "initializer")) {  // `while (init; cond)` is not C++
+            ast::WhileStmt w;
+            w.condition = convert_condition(condition);
+            w.body = convert_child_statement(field(node, "body"));
+            stmt = make_stmt(node, std::move(w));
+        }
     } else if (kind == "do_statement") {
         ast::DoWhileStmt d;
         d.body = convert_child_statement(field(node, "body"));
@@ -274,38 +277,22 @@ void TreeConverter::convert_statement(TSNode node, std::vector<ast::Stmt>& out) 
         // The standard library is always available: `#include <vector>` is a no-op.
         stmt = make_stmt(node, ast::Block{});
     } else if (kind == "namespace_definition") {
+        stmt = convert_namespace(node);
+    } else if (kind == "namespace_alias_definition") {
         const TSNode name = field(node, "name");
-        const TSNode body = field(node, "body");
-        if (!ts_node_is_null(name) && kind_of(name) == "namespace_identifier" && !ts_node_is_null(body)) {
-            ast::NamespaceDef ns;
-            ns.name = std::string(text(name));
-            ns.name_range = range_of(name);
-            for (const TSNode child : named_children(body)) {
-                convert_statement(child, ns.body);
-            }
-            stmt = make_stmt(node, std::move(ns));
+        const auto parts = named_children(node);
+        if (!ts_node_is_null(name) && parts.size() == 2) {
+            ast::NamespaceAlias alias;
+            alias.name = std::string(text(name));
+            alias.name_range = range_of(name);
+            alias.target = namespace_path(parts.back());
+            stmt = make_stmt(node, std::move(alias));
         }
     } else if (kind == "using_declaration") {
-        ast::UsingDecl u;
-        u.directive = has_child_kind(node, "namespace");
-        auto target = first_named_child(node);
-        if (target) {
-            TSNode current = *target;
-            bool ok = true;
-            while (kind_of(current) == "qualified_identifier") {
-                const TSNode scope = field(current, "scope");
-                if (ts_node_is_null(scope) || !is_name_kind(kind_of(scope))) {
-                    ok = false;
-                    break;
-                }
-                u.scope.emplace_back(text(scope));
-                current = field(current, "name");
-            }
-            if (ok && !ts_node_is_null(current) && is_name_kind(kind_of(current))) {
-                u.name = std::string(text(current));
-                stmt = make_stmt(node, std::move(u));
-            }
-        }
+        stmt = convert_using(node);
+    } else if (kind == "attributed_statement") {  // `[[fallthrough]];`, `[[likely]] { ... }`
+        convert_statement(named_children(node).back(), out);
+        return;
     } else if (kind == "static_assert_declaration") {
         ast::StaticAssert sa;
         sa.condition = convert_expr_ptr(field(node, "condition"));
@@ -320,6 +307,102 @@ void TreeConverter::convert_statement(TSNode node, std::vector<ast::Stmt>& out) 
     }
 
     out.push_back(stmt ? std::move(*stmt) : unsupported_stmt(node));
+}
+
+std::optional<ast::Stmt> TreeConverter::convert_namespace(TSNode node) const {
+    const TSNode name = field(node, "name");
+    const TSNode body = field(node, "body");
+    if (ts_node_is_null(body)) {
+        return std::nullopt;
+    }
+    // `namespace farm::animals { ... }` is one inside the other; one without a name is used by the one around.
+    std::vector<std::string> path{"(anonymous namespace)"};
+    if (!ts_node_is_null(name)) {
+        path = namespace_path(name);
+    }
+    std::vector<ast::Stmt> inside;
+    for (const TSNode child : named_children(body)) {
+        convert_statement(child, inside);
+    }
+    std::optional<ast::Stmt> out;
+    for (auto it = path.rbegin(); it != path.rend(); ++it) {
+        ast::NamespaceDef ns;
+        ns.name = std::move(*it);
+        ns.name_range = range_of(ts_node_is_null(name) ? ts_node_child(node, 0) : name);
+        ns.is_inline = ts_node_is_null(name) || has_child_kind(node, "inline");
+        ns.body = std::move(inside);
+        out = make_stmt(node, std::move(ns));
+        inside.clear();
+        inside.push_back(std::move(*out));
+    }
+    return std::move(inside.front());
+}
+
+std::vector<std::string> TreeConverter::namespace_path(TSNode node) const {
+    if (kind_of(node) != "nested_namespace_specifier") {
+        return {std::string(text(node))};
+    }
+    std::vector<std::string> path;
+    for (const TSNode part : named_children(node)) {
+        for (std::string& name : namespace_path(part)) {
+            path.push_back(std::move(name));
+        }
+    }
+    return path;
+}
+
+std::optional<ast::Stmt> TreeConverter::convert_using(TSNode node) const {
+    ast::UsingDecl u;
+    u.directive = has_child_kind(node, "namespace");
+    u.is_enum = has_child_kind(node, "enum");
+    const auto target = first_named_child(node);
+    std::shared_ptr<ast::TypeSpec> scope_class;
+    const auto last = target ? convert_scope(*target, u.scope, scope_class) : std::nullopt;
+    if (!last || scope_class || !is_name_kind(kind_of(*last))) {
+        return std::nullopt;
+    }
+    u.name = std::string(text(*last));
+    return make_stmt(node, std::move(u));
+}
+
+ast::Stmt TreeConverter::with_initializer(TSNode node, TSNode holder, ast::Stmt stmt) const {
+    const TSNode init = field(holder, "initializer");
+    if (ts_node_is_null(init) || kind_of(init) != "init_statement") {
+        return stmt;
+    }
+    ast::Block block;
+    for (const TSNode child : named_children(init)) {
+        convert_statement(child, block.statements);
+    }
+    block.statements.push_back(std::move(stmt));
+    return make_stmt(node, std::move(block));
+}
+
+ast::Attributes TreeConverter::convert_attributes(TSNode node) const {
+    ast::Attributes out;
+    for (const TSNode child : named_children(node)) {
+        if (kind_of(child) != "attribute_declaration") {
+            continue;
+        }
+        for (const TSNode attribute : named_children(child)) {
+            const TSNode name = field(attribute, "name");
+            if (ts_node_is_null(name) || has_field(attribute, "prefix")) {
+                continue;  // `[[gnu::packed]]`: of one compiler
+            }
+            out.nodiscard = out.nodiscard || text(name) == "nodiscard";
+            if (text(name) == "deprecated") {
+                out.deprecated = true;
+                const TSNode args = named_children(attribute).back();
+                if (const auto reason = first_named_child(args); reason && kind_of(args) == "argument_list") {
+                    const ast::Expr written = convert_expr(*reason);
+                    if (const auto* const string = std::get_if<ast::StringLiteral>(&written.node)) {
+                        out.reason = string->value;
+                    }
+                }
+            }
+        }
+    }
+    return out;
 }
 
 ast::StmtPtr TreeConverter::convert_child_statement(TSNode node) const {
@@ -355,10 +438,6 @@ ast::Condition TreeConverter::convert_condition(TSNode node) const {
     condition.range = range_of(node);
     if (kind_of(node) != "condition_clause") {
         condition.expr = convert_expr_ptr(node);
-        return condition;
-    }
-    if (has_field(node, "initializer")) {  // C++17 `if (init; cond)`
-        condition.expr = std::make_unique<ast::Expr>(unsupported_expr(node));
         return condition;
     }
     const TSNode value = field(node, "value");
@@ -404,7 +483,7 @@ std::optional<ast::Stmt> TreeConverter::convert_if(TSNode node) const {
         const TSNode inner = kind_of(alternative) == "else_clause" ? ts_node_named_child(alternative, 0) : alternative;
         s.else_stmt = convert_child_statement(inner);
     }
-    return make_stmt(node, std::move(s));
+    return with_initializer(node, field(node, "condition"), make_stmt(node, std::move(s)));
 }
 
 std::optional<ast::Stmt> TreeConverter::convert_for(TSNode node) const {
@@ -439,7 +518,7 @@ std::optional<ast::Stmt> TreeConverter::convert_range_for(TSNode node) const {
     auto type = convert_type_spec(node);
     const TSNode declarator = field(node, "declarator");
     const TSNode right = field(node, "right");
-    if (!type || ts_node_is_null(declarator) || ts_node_is_null(right) || has_field(node, "initializer")) {
+    if (!type || ts_node_is_null(declarator) || ts_node_is_null(right)) {
         return std::nullopt;
     }
     r.variable.type = std::move(*type);
@@ -451,7 +530,7 @@ std::optional<ast::Stmt> TreeConverter::convert_range_for(TSNode node) const {
     r.variable.vars.push_back(std::move(var));
     r.range_expr = convert_expr_ptr(right);
     r.body = convert_child_statement(field(node, "body"));
-    return make_stmt(node, std::move(r));
+    return with_initializer(node, node, make_stmt(node, std::move(r)));
 }
 
 std::optional<ast::Stmt> TreeConverter::convert_switch(TSNode node) const {
@@ -462,6 +541,10 @@ std::optional<ast::Stmt> TreeConverter::convert_switch(TSNode node) const {
         return std::nullopt;
     }
     for (const TSNode child : named_children(body)) {
+        if (kind_of(child) == "using_declaration" && s.cases.empty()) {
+            convert_statement(child, s.declarations);
+            continue;
+        }
         if (kind_of(child) != "case_statement") {
             return std::nullopt;  // statements before the first label are unreachable
         }
@@ -479,7 +562,7 @@ std::optional<ast::Stmt> TreeConverter::convert_switch(TSNode node) const {
         }
         s.cases.push_back(std::move(c));
     }
-    return make_stmt(node, std::move(s));
+    return with_initializer(node, field(node, "condition"), make_stmt(node, std::move(s)));
 }
 
 void TreeConverter::convert_declaration(TSNode node, std::vector<ast::Stmt>& out) const {
@@ -562,7 +645,7 @@ std::optional<ast::Stmt> TreeConverter::convert_function_definition(TSNode node)
 }
 
 std::optional<std::vector<ast::TemplateParam>> TreeConverter::convert_template_params(TSNode node) const {
-    const TSNode params = field(node, "parameters");
+    const TSNode params = kind_of(node) == "template_parameter_list" ? node : field(node, "parameters");
     if (ts_node_is_null(params)) {
         return std::nullopt;
     }
@@ -906,6 +989,8 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_spec(TSNode decl, bool 
             } else if (q == "consteval") {
                 spec.is_constexpr = true;
                 spec.is_consteval = true;
+            } else if (q == "constinit") {
+                spec.is_constinit = true;
             } else if (q == "inline") {
                 spec.is_inline = true;
             } else if (q == "mutable" && is_field) {
@@ -948,9 +1033,18 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_node(TSNode type) const
             }
             spec.auto_constraint = std::make_shared<ast::TypeSpec>(std::move(*concept_spec));
         } else if (text(type) != "auto") {
-            return std::nullopt;  // decltype(auto)
+            spec.decltype_auto = true;
         }
         spec.name = "auto";
+        return spec;
+    }
+    if (kind == "decltype") {
+        const auto expr = first_named_child(type);
+        if (!expr) {
+            return std::nullopt;
+        }
+        spec.name = collapse_spaces(text(type));
+        spec.decltype_of = std::make_shared<ast::Expr>(convert_expr(*expr));
         return spec;
     }
     if (is_type_definition(type)) {
@@ -999,7 +1093,7 @@ std::optional<TSNode> TreeConverter::convert_scope(TSNode node, std::vector<std:
             scope.emplace_back();  // `::name`: the global namespace
         } else if (is_name_kind(kind_of(outer))) {
             scope.emplace_back(text(outer));
-        } else if (kind_of(outer) == "template_type") {
+        } else if (kind_of(outer) == "template_type" || kind_of(outer) == "decltype") {
             auto type = convert_type_node(outer);
             if (!type) {
                 return std::nullopt;
@@ -1562,11 +1656,14 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
             fn.is_final = fn.is_final || text(child) == "final";
         } else if (kind == "requires_clause") {
             fn.requires_clause = std::make_shared<ast::Expr>(convert_clause(child));
-        } else if (kind == "noexcept") {
-            // noexcept is accepted and not checked
-        } else if (kind == "throw_specifier" || kind == "trailing_return_type" || kind == "ref_qualifier") {
+        } else if (kind == "trailing_return_type") {
+            if (fn.return_type.name != "auto" || !fn.declarator.parts.empty() || !convert_trailing_return(child, fn)) {
+                return std::nullopt;
+            }
+        } else if (kind == "throw_specifier" || kind == "ref_qualifier") {
             return std::nullopt;
         }
+        // noexcept is accepted and not checked
     }
 
     const TSNode default_value = field(node, "default_value");
@@ -1578,6 +1675,7 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
     }
     fn.is_deleted = has_child_kind(node, "delete_method_clause");
     fn.is_defaulted = has_child_kind(node, "default_method_clause");
+    fn.attributes = convert_attributes(node);
 
     for (const TSNode child : named_children(node)) {
         if (kind_of(child) != "field_initializer_list") {
@@ -1623,6 +1721,23 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
         fn.body = std::make_unique<ast::Stmt>(make_stmt(body, convert_block(body)));
     }
     return fn;
+}
+
+bool TreeConverter::convert_trailing_return(TSNode node, ast::FunctionDecl& fn) const {
+    const auto type = first_named_child(node);
+    auto desc = type ? convert_type_desc(*type) : std::nullopt;
+    if (!desc) {
+        return false;
+    }
+    ast::TypeSpec& spec = desc->spec;  // with what is written before the function: `static constexpr auto`
+    spec.is_static = fn.return_type.is_static;
+    spec.is_inline = fn.return_type.is_inline;
+    spec.is_constexpr = fn.return_type.is_constexpr;
+    spec.is_consteval = fn.return_type.is_consteval;
+    fn.return_type = std::move(spec);
+    fn.declarator.parts = std::move(desc->declarator.parts);
+    fn.trailing_return = true;
+    return true;
 }
 
 std::optional<ast::TypeDesc> TreeConverter::convert_type_desc(TSNode node) const {
@@ -1723,6 +1838,7 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
         }
     }
 
+    record.attributes = convert_attributes(node);
     const TSNode body = field(node, "body");
     if (ts_node_is_null(body)) {
         record.has_body = false;
@@ -1804,8 +1920,11 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             record.fields.push_back(std::move(f));
             continue;
         }
-        const bool template_type = kind == "template_declaration" && is_type_definition(named_children(member).back());
-        if (kind == "alias_declaration" || kind == "type_definition" || template_type) {
+        const TSNode templated = kind == "template_declaration" ? named_children(member).back() : TSNode{};
+        const bool template_type =
+            !ts_node_is_null(templated) && (is_type_definition(templated) || kind_of(templated) == "alias_declaration");
+        const bool using_enum = kind == "using_declaration" && has_child_kind(member, "enum");
+        if (kind == "alias_declaration" || kind == "type_definition" || template_type || using_enum) {
             if (!convert_member_type(member, access, record)) {
                 return std::nullopt;
             }
@@ -1838,7 +1957,16 @@ std::optional<ast::RecordDef> TreeConverter::convert_record(TSNode node) const {
             record.method_templates.push_back(std::move(*t));
             continue;
         }
-        return std::nullopt;  // using-declarations...
+        const auto target = kind == "using_declaration" ? first_named_child(member) : std::nullopt;
+        ast::MemberUsing u;
+        const auto last = target ? convert_scope(*target, u.scope, u.scope_class) : std::nullopt;
+        if (!last || u.scope.empty()) {
+            return std::nullopt;
+        }
+        u.name = std::string(text(*last));
+        u.access = access;
+        u.range = range_of(member);
+        record.usings.push_back(std::move(u));
     }
     return record;
 }
@@ -1863,12 +1991,16 @@ std::optional<ast::EnumDef> TreeConverter::convert_enum(TSNode node) const {
     e.name = ts_node_is_null(name) ? unnamed(node) : std::string(text(name));
     e.name_range = range_of(ts_node_is_null(name) ? ts_node_child(node, 0) : name);
     e.scoped = has_child_kind(node, "class") || has_child_kind(node, "struct");
-    if (has_field(node, "base")) {
-        return std::nullopt;  // explicit underlying type
+    if (const TSNode base = field(node, "base"); !ts_node_is_null(base)) {
+        e.base = convert_type_node(base);
+        if (!e.base) {
+            return std::nullopt;
+        }
     }
     const TSNode body = field(node, "body");
     if (ts_node_is_null(body)) {
-        return std::nullopt;
+        e.has_body = false;
+        return e;
     }
     for (const TSNode child : named_children(body)) {
         if (kind_of(child) != "enumerator") {
@@ -1908,7 +2040,9 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
 
     if (kind == "parenthesized_expression") {
         if (auto inner = first_named_child(node)) {
-            return convert_expr(*inner);
+            ast::Expr expr = convert_expr(*inner);
+            expr.parenthesized = true;
+            return expr;
         }
         return unsupported_expr(node);
     }
@@ -1971,6 +2105,18 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
             return unsupported_expr(node);
         }
         return {range, ast::StringLiteral{std::move(*decoded)}};
+    }
+    if (kind == "raw_string_literal") {  // `R"(C:\new)"`, `R"end(a)b)end"`
+        if (!text(node).starts_with('R')) {
+            return unsupported_expr(node);  // u8R"(...)", LR"(...)"
+        }
+        std::string value;
+        for (const TSNode part : named_children(node)) {
+            if (kind_of(part) == "raw_string_content") {
+                value = std::string(text(part));
+            }
+        }
+        return {range, ast::StringLiteral{std::move(value)}};
     }
     if (kind == "concatenated_string") {
         std::string value;
@@ -2474,6 +2620,13 @@ ast::Expr TreeConverter::convert_lambda(TSNode node) const {
     fn->declarator.range = range;
     fn->return_type.name = "auto";
     fn->return_type.range = range;
+    if (const TSNode params = field(node, "template_parameters"); !ts_node_is_null(params)) {
+        auto converted = convert_template_params(params);
+        if (!converted) {
+            return unsupported_expr(node);
+        }
+        fn->template_params = std::move(*converted);
+    }
     const TSNode declarator = field(node, "declarator");
     if (!ts_node_is_null(declarator)) {
         const TSNode params = field(declarator, "parameters");
@@ -2503,14 +2656,12 @@ ast::Expr TreeConverter::convert_lambda(TSNode node) const {
             if (kind_of(child) == "type_qualifier" && text(child) == "mutable") {
                 lambda.is_mutable = true;
             } else if (kind_of(child) == "trailing_return_type") {
-                auto inner = first_named_child(child);
-                auto desc = inner ? convert_type_desc(*inner) : std::nullopt;
-                if (!desc) {
+                if (!convert_trailing_return(child, *fn)) {
                     return unsupported_expr(node);
                 }
-                fn->return_type = std::move(desc->spec);
-                fn->declarator.parts = std::move(desc->declarator.parts);
                 lambda.has_return_type = true;
+            } else if (kind_of(child) == "requires_clause") {
+                fn->requires_clause = std::make_shared<ast::Expr>(convert_clause(child));
             }
         }
     }

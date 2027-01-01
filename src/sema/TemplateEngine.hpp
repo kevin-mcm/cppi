@@ -143,6 +143,8 @@ private:
     bool define_member(const ast::TemplateDecl& decl, const ast::FunctionDecl& fn, SourceRange range);
     /// Leaves the body of `function` for its first use.
     void defer_body(std::uint32_t function, const ast::FunctionDecl* decl, PendingBody pending);
+    /// The type that the alias template `id` names with `args`.
+    std::optional<TypeRef> instantiate_alias(std::uint32_t id, const std::vector<TypeRef>& args, SourceRange range);
     /// display() for a new instance of `t`, or nullopt after giving up (E0243) if one
     /// more is too much: templates that need one another without end.
     [[nodiscard]] std::optional<std::string> name_instance(const TemplateInfo& t, const std::vector<TypeRef>& args,
@@ -172,6 +174,8 @@ private:
     [[nodiscard]] std::optional<TypeRef> template_arg(const TemplateInfo& t, std::size_t index,
                                                       const ast::TypeDesc& desc);
     /// The instance of function template `id` for `args` (made on first use).
+    template <class F>
+    std::optional<std::uint32_t> as_candidate(const ast::FunctionDecl& decl, bool others, F instantiate);
     [[nodiscard]] std::optional<std::uint32_t> instantiate_function(std::uint32_t id, const std::vector<TypeRef>& args,
                                                                     SourceRange range);
     /// What calling a `callable` with one `argument` returns (`__call_result<F, A>`).
@@ -210,6 +214,9 @@ private:
                 Bindings& bindings) const;
     /// Matches the written type `spec` against `actual`, binding template parameters.
     bool unify(const TemplateInfo& t, const ast::TypeSpec& spec, TypeRef actual, Bindings& bindings) const;
+    /// unify() for a parameter written with the alias template `alias`: `Grid<T>`.
+    bool unify_alias(const TemplateInfo& alias, const TemplateInfo& t, const ast::TypeSpec& spec, TypeRef actual,
+                     Bindings& bindings) const;
     /// "name<int, double>", for messages.
     [[nodiscard]] std::string display(const TemplateInfo& t, const std::vector<TypeRef>& args) const;
     /// Runs `body` with only the template's home scopes and its parameters visible, under

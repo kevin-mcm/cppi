@@ -68,6 +68,8 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::Narrowing: return "narrowing";
         case DiagCode::DesignatorOrder: return "designator-order";
         case DiagCode::TemplateTooDeep: return "template-too-deep";
+        case DiagCode::UnusedResult: return "unused-result";
+        case DiagCode::DeprecatedFunction: return "deprecated-function";
         case DiagCode::FeatureLocked: return "feature-locked";
         case DiagCode::FeatureRequiresStandard: return "feature-requires-standard";
         case DiagCode::FeatureNotImplemented: return "feature-not-implemented";

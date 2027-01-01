@@ -78,6 +78,8 @@ enum class DiagCode : std::uint16_t {
     Narrowing = 241,                ///< args: from, to (a narrowing conversion inside braces, C++11)
     DesignatorOrder = 242,          ///< args: member (out of declaration order, repeated, or mixed)
     TemplateTooDeep = 243,          ///< args: template (it needs too many instances of itself)
+    UnusedResult = 244,             ///< warning; args: function (`[[nodiscard]]`, C++17)
+    DeprecatedFunction = 245,       ///< warning; args: function, [reason] (`[[deprecated]]`, C++14)
     // Language features -------------------------------------------------
     FeatureLocked = 300,            ///< args: feature
     FeatureRequiresStandard = 301,  ///< args: feature, required, current

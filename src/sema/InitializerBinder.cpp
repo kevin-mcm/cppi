@@ -857,8 +857,8 @@ void InitializerBinder::destroy(BExprPtr target, TypeRef type, std::vector<BStmt
     out.push_back(stmt(range, BExprStmt{std::move(*call)}));
 }
 
-bool InitializerBinder::construct_members(std::uint32_t record, const ast::FunctionDecl* decl,
-                                          std::vector<BStmt>& out) {
+bool InitializerBinder::construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out,
+                                          Inherited* inherited) {
     TypeTable& types = ctx_.types;
     const SourceRange range = decl != nullptr ? decl->range : SourceRange{};
     auto self = ctx_.expressions->this_object(range);
@@ -928,7 +928,11 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
             continue;  // constructed with the complete object
         }
         const RecordInfo& base_info = types.record_at(base.record);
-        if (init != nullptr) {
+        if (inherited != nullptr && ctx_.functions[inherited->constructor].record == base.record) {
+            ok = construct_base(std::move(slot), base.record, std::move(inherited->args), range, out,
+                                inherited->constructor) &&
+                 ok;
+        } else if (init != nullptr) {
             auto args = bind_args(*init);
             if (!args) {
                 ok = false;
@@ -985,19 +989,23 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
 }
 
 bool InitializerBinder::construct_base(BExprPtr target, std::uint32_t base_record, std::vector<BExprPtr> args,
-                                       SourceRange range, std::vector<BStmt>& out) {
+                                       SourceRange range, std::vector<BStmt>& out, std::optional<std::uint32_t> only) {
     // Like construct(), but for a base subobject: the complete object
     // already has its headers.
     TypeTable& types = ctx_.types;
     const RecordInfo& info = types.record_at(base_record);
     const TypeRef type = types.record_type(base_record);
     std::vector<Callee> ctors;
-    ctors.reserve(info.constructors.size());
-    for (const std::uint32_t id : info.constructors) {
-        ctors.push_back(Callee{false, id});
-    }
-    for (const Callee& c : ctx_.templates->constructor_candidates(base_record, args, range)) {
-        ctors.push_back(c);
+    if (only) {
+        ctors.push_back(Callee{false, *only});
+    } else {
+        ctors.reserve(info.constructors.size());
+        for (const std::uint32_t id : info.constructors) {
+            ctors.push_back(Callee{false, id});
+        }
+        for (const Callee& c : ctx_.templates->constructor_candidates(base_record, args, range)) {
+            ctors.push_back(c);
+        }
     }
     if (ctors.empty()) {
         ctx_.report(DiagnosticFactory::no_matching_function(range, info.name, ctx_.overloads->describe(args)));
