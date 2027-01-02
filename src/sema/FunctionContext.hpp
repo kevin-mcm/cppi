@@ -23,6 +23,9 @@ struct LambdaExpr;
 
 namespace cppi::sema {
 
+/// Forward declaration (see BoundTree.hpp).
+struct BExpr;
+
 /// The state of the function whose body is being bound.
 struct FunctionContext {
     std::uint32_t function = 0;  ///< id in the function table (0 = the script)
@@ -36,7 +39,10 @@ struct FunctionContext {
     /// A const member function: `*this` is const.
     bool const_this = false;
     bool has_this = true;                      ///< false in static member functions
+    const BExpr* object = nullptr;             ///< a default member initializer: the object that `this` points to
     std::optional<std::uint32_t> result_slot;  ///< records returned through a hidden pointer
+    bool deduced = false;                      ///< the first `return` decided the type: the others must have the same
+    bool undeduced = false;                    ///< that `return` has a mistake: nobody knows the type
     bool deduce_return = false;                ///< lambdas without `-> T`: the first return decides
     bool trial = false;                        ///< bound during a trial: what it uses waits (see PendingBodies)
 
@@ -47,9 +53,14 @@ struct FunctionContext {
         std::uint32_t offset = 0;
         /// Its type.
         TypeRef type = 0;
+        /// It only exists if all of these flags of the frame are set: see OptionalPart. Each one is inside
+        /// the next one, and only means something if that one is set.
+        std::vector<std::uint32_t> flags;
     };
     /// Pending temporaries of the current full-expression.
     std::vector<Temporary> temporaries;
+    /// The first frame cells of those that were destroyed at the end of theirs: see BRelease.
+    std::vector<std::uint32_t> released;
 
     /// The arguments being bound are only for deducing a class (`Guard g([] { ... });`): they are bound again later.
     bool deducing = false;

@@ -93,9 +93,10 @@ public:
     [[nodiscard]] Symbol type_symbol(TypeRef type) const {
         Symbol symbol;
         symbol.kind = SymbolKind::Type;
-        symbol.type = type;
-        if (types.is_record(type)) {
-            symbol.scope = types.record(type).statics;
+        symbol.type = types.plain(type);
+        symbol.is_const = types.is_const(type);
+        if (types.is_record(symbol.type)) {
+            symbol.scope = types.record(symbol.type).statics;
         }
         return symbol;
     }
@@ -128,6 +129,15 @@ public:
     }
     /// True after give_up().
     [[nodiscard]] bool gave_up() const noexcept { return sink.closed(); }
+
+    /// The class whose names and private members the code being bound can use as its own: that of the
+    /// member function, or the one that a friend function is written in.
+    [[nodiscard]] std::optional<std::uint32_t> class_around() const {
+        if (fn == nullptr) {
+            return std::nullopt;
+        }
+        return fn->record ? fn->record : functions[fn->function].written_in;
+    }
 
     /// The player's function whose body is being bound (0: none, the script); inside
     /// the library, the one that uses it.
@@ -168,8 +178,11 @@ public:
     ConstexprInterpreter interpreter;
     /// The function whose body is being bound; null outside functions.
     FunctionContext* fn = nullptr;
+    /// The script, whatever is being bound: what runs before it uses cells of its frame.
+    FunctionContext* script = nullptr;
     std::set<std::uint32_t> called;  ///< user functions some call targets (undefined ones are errors)
     int nesting = 0;                 ///< constructs being bound inside one another (see Nesting)
+    int unevaluated = 0;             ///< > 0 in `sizeof` and `decltype`: what they name is not run
     int library_depth = 0;           ///< > 0 while binding the standard library prelude
     SourceRange library_site;        ///< the player's code that caused the current library binding
     /// The library template instance that code used ("std::sort<P>"), if any.

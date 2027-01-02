@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -55,9 +56,22 @@ private:
     /// The variable `name` of type `type` at `address`, with its elements or
     /// fields down to a nesting limit (`depth` is the current level).
     [[nodiscard]] Variable render(std::string name, std::uint32_t address, std::uint32_t type, int depth) const;
-    /// std::vector and std::string as their contents, like a debugger's pretty
+    /// The object that the member `field`, a reference kept at `address`, refers to.
+    [[nodiscard]] Variable render_referred(const TypeMeta::Field& field, std::uint32_t address, int depth) const;
+    /// The containers and the texts of the library as their contents, like a debugger's pretty
     /// printers; false if `t` is not one of them.
     [[nodiscard]] bool render_container(Variable& v, const TypeMeta& t, std::uint32_t address, int depth) const;
+    /// Where a container has its elements.
+    struct Elements {
+        std::uint32_t type = 0;             ///< of each one
+        std::uint32_t count = 0;            ///< how many there are
+        std::vector<std::uint32_t> places;  ///< the addresses of the first ones
+    };
+    /// Those of the object of type `t` at `address`, or nullopt if it is not a container of the library.
+    [[nodiscard]] std::optional<Elements> elements(const TypeMeta& t, std::uint32_t address) const;
+    /// The value of the scalar member `name` of the object of type `t` at `address`, or nullopt if it has none.
+    [[nodiscard]] std::optional<std::int64_t> member(const TypeMeta& t, std::uint32_t address,
+                                                     std::string_view name) const;
     /// A scalar value as text: "42", "true", "East", "nullptr", "&grid[1]".
     [[nodiscard]] std::string scalar_text(const TypeMeta& type, std::int64_t raw) const;
     /// The path to `address` inside the object `name` of type `type` starting at

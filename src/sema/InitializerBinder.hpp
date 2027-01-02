@@ -37,14 +37,24 @@ public:
 
     /// `T x = expr;`
     bool initialize_expr(BExprPtr target, TypeRef type, const ast::Expr& init, std::vector<BStmt>& out);
-    /// `T x = {a, b};` / `T x{a, b};`
+    /// `T x = {a, b};` / `T x{a, b};`. `first`: the first element, if it is bound already.
     bool initialize_list(BExprPtr target, TypeRef type, const ast::InitList& list, SourceRange range,
-                         std::vector<BStmt>& out);
+                         std::vector<BStmt>& out, BExprPtr first = nullptr);
     /// From an already bound expression (natural category).
     bool initialize_from(BExprPtr target, TypeRef type, BExprPtr value, std::vector<BStmt>& out);
+    /// How the program writes that an object begins.
+    enum class Written : std::uint8_t {
+        Value,    ///< `T(a, b)`; in `T()`, what a constructor written by the compiler doesn't set is 0
+        Default,  ///< `T x;`
+        Copy      ///< `T x = value;`: not with an explicit constructor
+    };
     /// Runs a constructor (or aggregate/default initialization) with `args`.
     bool construct(BExprPtr target, TypeRef type, std::vector<BExprPtr> args, SourceRange range,
-                   std::vector<BStmt>& out);
+                   std::vector<BStmt>& out, Written how = Written::Value);
+    /// [dcl.init]: true if `T()` sets everything to 0 before `constructor` runs: the program doesn't write it.
+    [[nodiscard]] bool zeroes_first(std::uint32_t constructor) const;
+    /// The default initializer of the data member `field` of `object` (`int hp = 100;`).
+    bool initialize_default(BExprPtr slot, const BExpr& object, const FieldInfo& field, std::vector<BStmt>& out);
     /// No initializer at all. `complete`: `target` is a complete object (it
     /// gets its headers and its virtual bases), not a base subobject.
     bool default_initialize(BExprPtr target, TypeRef type, bool fresh_local, SourceRange range, std::vector<BStmt>& out,
@@ -64,9 +74,18 @@ public:
     /// The std::initializer_list<E> type taken by an initializer-list
     /// constructor of `type` (first parameter, any others defaulted), if any.
     [[nodiscard]] std::optional<TypeRef> initializer_list_constructor(TypeRef type) const;
+    /// Can every element of `list` become an `element`? If not, `std::vector<std::string> v{3, "x"};`
+    /// gives arguments to another constructor.
+    [[nodiscard]] bool elements_convert(const ast::InitList& list, TypeRef element) const;
 
     /// Binds a reference variable: stores the address of the referent in `slot`.
     bool bind_reference(BExprPtr slot, TypeRef reference_type, const ast::Expr& init, std::vector<BStmt>& out);
+    /// Makes the member `field` of the object being built, a reference, refer to what `init` gives.
+    /// Null if the program does not say: an error.
+    bool bind_reference_member(BExprPtr slot, const FieldInfo& field, const ast::Expr* init, SourceRange range,
+                               std::vector<BStmt>& out);
+    /// The same with a value that is bound already.
+    bool bind_reference_to(BExprPtr slot, TypeRef reference_type, BExprPtr value, std::vector<BStmt>& out);
 
     /// Destroys the object `target`, running destructors (members and bases
     /// are destroyed by the destructor itself).
@@ -74,10 +93,20 @@ public:
     /// True if destroying an object of `type` runs code (a destructor somewhere).
     [[nodiscard]] bool needs_destruction(TypeRef type) const;
 
+    /// A constructor of a base class, and its arguments.
+    struct Inherited {
+        /// The constructor.
+        std::uint32_t constructor = 0;
+        /// What it is given: the parameters of the one that inherits it.
+        std::vector<BExprPtr> args;
+    };
     /// Runs the constructors of `record`'s bases and members for the
     /// constructor `fn` (its initializer list), then nothing else: the body
-    /// follows. `self` is `*this`.
-    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out);
+    /// follows. `self` is `*this`. `out` ends up as the place for the body: what follows a member that has a
+    /// destructor is inside a block that destroys it if an exception passes ([except.ctor]).
+    /// @param inherited For a constructor that `using Base::Base;` declares: what it gives to the base's.
+    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>*& out,
+                           Inherited* inherited = nullptr);
     /// Body of an implicit copy constructor (move constructor, if `move`):
     /// copies (moves) every base and member from `*other` (members run their own).
     bool copy_members(std::uint32_t record, BExprPtr other, bool move, std::vector<BStmt>& out);
@@ -87,6 +116,9 @@ public:
 
     /// Destroys `record`'s members and bases, in reverse order (end of a destructor).
     void destroy_members(std::uint32_t record, std::vector<BStmt>& out);
+
+    /// True for a class that a list gives its bases and fields to, without a constructor.
+    [[nodiscard]] bool is_aggregate(TypeRef type) const;
 
 private:
     /// What an implicit member does with each member of the class.
@@ -101,7 +133,13 @@ private:
     /// (`given[i]` is field i's initializer, or null); false after reporting.
     bool designate(TypeRef type, const ast::InitList& list, std::vector<const ast::Expr*>& given);
     /// One element of a braced list into a scalar `type` (narrowing is an error, C++11).
-    bool initialize_element(BExprPtr target, TypeRef type, const ast::Expr& item, std::vector<BStmt>& out);
+    /// `bound`: `item`, if it is bound already.
+    bool initialize_element(BExprPtr target, TypeRef type, const ast::Expr& item, std::vector<BStmt>& out,
+                            BExprPtr bound = nullptr);
+    /// `{1, 2}` for an aggregate: a value for each base (C++17) and each field, in order, or for the
+    /// fields that it names. `first`: the first value, if it is bound already.
+    bool initialize_members(const BExpr& target, TypeRef type, const ast::InitList& list, SourceRange range,
+                            std::vector<BStmt>& out, BExprPtr first);
     /// `type` is std::initializer_list<element_type>: the elements go into a
     /// temporary array and `target` points at it.
     bool initialize_initializer_list(BExprPtr target, TypeRef type, TypeRef element_type, const ast::InitList& list,
@@ -109,8 +147,9 @@ private:
     /// Initializes the virtual bases of a complete object of `record`.
     bool init_virtual_bases(const BExpr& target, std::uint32_t record, SourceRange range, std::vector<BStmt>& out);
     /// Runs a constructor of a base class on a base subobject (no headers).
+    /// @param only The constructor, if it is known already: else the arguments choose one.
     bool construct_base(BExprPtr target, std::uint32_t base_record, std::vector<BExprPtr> args, SourceRange range,
-                        std::vector<BStmt>& out);
+                        std::vector<BStmt>& out, std::optional<std::uint32_t> only = std::nullopt);
 
     /// A bound statement holding `node`.
     static BStmt stmt(SourceRange range, auto node) {

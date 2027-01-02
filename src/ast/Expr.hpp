@@ -14,6 +14,7 @@
 /// @date 2026-10-08
 
 #include "ast/FeatureUse.hpp"
+#include "ast/NodePtr.hpp"
 #include "ast/Unsupported.hpp"
 
 #include <cppi/SourceRange.hpp>
@@ -30,7 +31,7 @@ namespace cppi::ast {
 /// Forward declaration: expressions nest.
 struct Expr;
 /// Owning pointer to a sub-expression (null when absent).
-using ExprPtr = std::unique_ptr<Expr>;
+using ExprPtr = NodePtr<Expr>;
 
 // --- Types as written in the source ------------------------------------------
 
@@ -54,9 +55,14 @@ struct TypeSpec {
     /// `consteval` (C++20): also constexpr, and every call is evaluated at compile time.
     bool is_consteval = false;
     bool is_inline = false;                     ///< `inline static int n = 0;` (C++17)
-    std::vector<std::string> scope;             ///< `Shape::Kind` -> {"Shape"}
+    std::vector<std::string> scope;             ///< `Shape::Kind` -> {"Shape"}; `::Kind` -> {""}
+    std::shared_ptr<TypeSpec> scope_class;      ///< `Box<int>::type`: what `scope.front()` stands for
     std::shared_ptr<TypeSpec> auto_constraint;  ///< `std::integral auto` (C++20): the concept
     std::vector<TypeDesc> template_args;        ///< `Box<int>` -> {int}
+    bool empty_args = false;                    ///< `Box<>`: all the arguments are the default ones
+    std::shared_ptr<Expr> decltype_of;          ///< `decltype(a + b)` (C++11): the expression; `name` is as written
+    bool decltype_auto = false;                 ///< `decltype(auto)` (C++14): an `auto` that keeps references
+    bool is_constinit = false;                  ///< `constinit` (C++20): its initial value has to be a constant
 };
 
 /// What one DeclaratorPart adds: `*`, `&`, `&&` or `[n]`.
@@ -79,9 +85,12 @@ struct Declarator {
     std::string name;  ///< empty for abstract declarators (`(int*)p`)
     /// Where the name is written.
     SourceRange range;
-    std::vector<std::string> scope;     ///< `int Counter::count = 0;` defines a static member
-    std::vector<DeclaratorPart> parts;  ///< outermost first
-    std::vector<std::string> bindings;  ///< structured binding `auto [x, y]` (C++17)
+    std::vector<std::string> scope;         ///< `int Counter::count = 0;` defines a static member
+    std::shared_ptr<TypeSpec> scope_class;  ///< `int Counter<T>::count = 0;`: see TypeSpec::scope_class
+    std::vector<DeclaratorPart> parts;      ///< outermost first
+    std::vector<std::string> bindings;      ///< structured binding `auto [x, y]` (C++17)
+    /// `same<double>` in `template <> bool same<double>(double a, double b)`: what it is written for.
+    std::optional<std::vector<TypeDesc>> arguments;
 };
 
 /// A complete type written in an expression: `(int)x`, `sizeof(Point)`.
@@ -96,6 +105,9 @@ struct TypeDesc {
     /// A template argument that reads as a type and as an expression (`twice(N)`
     /// in `Box<twice(N)>`): the expression, for a parameter that takes a value.
     std::shared_ptr<Expr> value_reading;
+    /// `Ts...`, `Box<Ts>...`: one argument for each element of the packs that it names (C++11).
+    /// Here, what it names; empty if it is one argument.
+    std::vector<std::string> expands;
 };
 
 // --- Operators ------------------------------------------------------------------
@@ -195,7 +207,10 @@ struct NullptrLiteral {};
 struct Identifier {
     /// The unqualified name.
     std::string name;
-    std::vector<std::string> scope;  ///< `Color::Red` -> {"Color"}
+    /// `Color::Red` -> {"Color"}
+    std::vector<std::string> scope = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
+    /// `Box<int>::count`: see TypeSpec::scope_class
+    std::shared_ptr<TypeSpec> scope_class = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
 };
 
 /// A function call: `f(a, b)`, `obj.f(a)`, `Base::f()`, `max<int>(a, b)`.
@@ -205,10 +220,12 @@ struct CallExpr {
     SourceRange callee_range;
     /// Arguments, in order.
     std::vector<Expr> args;
-    std::vector<std::string> scope;       ///< `Base::f()` -> {"Base"}
-    std::vector<TypeDesc> template_args;  ///< `max<int>(a, b)`
-    ExprPtr callee_expr;                  ///< set when the callee is not a plain name (`obj.f`)
-    bool concept_id = false;              ///< `Number<int>`: no parentheses (a concept)
+    std::vector<std::string> scope;         ///< `Base::f()` -> {"Base"}
+    std::shared_ptr<TypeSpec> scope_class;  ///< `Box<int>::make()`: see TypeSpec::scope_class
+    std::vector<TypeDesc> template_args;    ///< `max<int>(a, b)`
+    bool empty_args = false;                ///< `Box<>()`, `max<>(a, b)`
+    ExprPtr callee_expr;                    ///< set when the callee is not a plain name (`obj.f`)
+    bool concept_id = false;                ///< `Number<int>`: no parentheses (a concept)
 };
 
 /// Forward declaration (see Stmt.hpp).
@@ -308,7 +325,7 @@ struct MemberExpr {
 
 /// `(T)x`, `static_cast<T>(x)` or `T(x)`.
 /// `List`: `T{...}`, direct-list-initialization (the operand is an InitList, C++11).
-enum class CastKind : std::uint8_t { CStyle, Static, Functional, List };
+enum class CastKind : std::uint8_t { CStyle, Static, Functional, List, Dynamic, Const };
 
 /// An explicit type conversion.
 struct CastExpr {
@@ -320,11 +337,30 @@ struct CastExpr {
     ExprPtr operand;
 };
 
-/// `sizeof(Type)` or `sizeof expr`.
+/// `sizeof(Type)`, `sizeof expr` or `sizeof...(Ts)`.
 struct SizeofExpr {
     /// When the operand is a type.
     std::optional<TypeDesc> type;
-    ExprPtr operand;  ///< when the operand is an expression
+    ExprPtr operand;   ///< when the operand is an expression
+    std::string pack;  ///< `sizeof...(Ts)` (C++11): the pack
+};
+
+/// `twice(args)...` (C++11): `pattern` once for each element of the packs that it names.
+struct PackExpansion {
+    /// What is repeated.
+    std::shared_ptr<Expr> pattern;
+    /// What it names: some of them are packs.
+    std::vector<std::string> names;
+};
+
+/// `(args + ...)`, `(std::cout << ... << args)` (C++17): the elements of a pack with an operator between them.
+struct FoldExpr {
+    /// The operator.
+    BinaryOp op = BinaryOp::Add;
+    ExprPtr left;                          ///< what is before the `...`, or null: `(... - args)`
+    ExprPtr right;                         ///< what is after the `...`, or null: `(args - ...)`
+    std::vector<std::string> left_names;   ///< what `left` names: if one is a pack, `left` is what is repeated
+    std::vector<std::string> right_names;  ///< the same of `right`
 };
 
 /// `{1, 2, 3}`: only valid as an initializer.
@@ -343,9 +379,10 @@ struct ThisExpr {};
 struct NewExpr {
     /// The type allocated.
     TypeDesc type;
-    ExprPtr array_size;       ///< `new int[n]`
-    std::vector<Expr> args;   ///< `new Point(1, 2)`
-    bool has_parens = false;  ///< `new int()` value-initializes
+    ExprPtr array_size;            ///< `new int[n]`
+    std::vector<Expr> args;        ///< `new Point(1, 2)`
+    std::optional<InitList> list;  ///< `new Point{1, 2}`
+    bool has_parens = false;       ///< `new int()` and `new int{}` value-initialize
 };
 
 /// Forward declaration (see Stmt.hpp).
@@ -360,6 +397,8 @@ struct LambdaCapture {
     ExprPtr init;  ///< `[n = 3]` (C++14)
     /// Where the capture is written.
     SourceRange range;
+    /// `[xs...]`, `[...ys = xs]` (C++20): see TypeDesc::expands
+    std::vector<std::string> expands = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
 };
 
 /// A lambda expression (C++11).
@@ -392,8 +431,10 @@ struct Expr {
     /// The node itself.
     std::variant<IntLiteral, FloatLiteral, BoolLiteral, CharLiteral, StringLiteral, NullptrLiteral, Identifier,
                  CallExpr, UnaryExpr, BinaryExpr, AssignExpr, IncDecExpr, ConditionalExpr, SubscriptExpr, MemberExpr,
-                 CastExpr, SizeofExpr, InitList, ThisExpr, NewExpr, DeleteExpr, LambdaExpr, RequiresExpr, Unsupported>
+                 CastExpr, SizeofExpr, InitList, ThisExpr, NewExpr, DeleteExpr, LambdaExpr, RequiresExpr, PackExpansion,
+                 FoldExpr, Unsupported>
         node;
+    bool parenthesized = false;  ///< `(x)`: only `decltype` tells it from `x`
 };
 
 }  // namespace cppi::ast

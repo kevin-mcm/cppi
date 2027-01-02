@@ -80,7 +80,7 @@ struct TypeMeta {
     std::string name;  ///< "int", "Point", "int*"...
     /// Size in cells.
     std::uint32_t cells = 1;
-    std::uint32_t element = 0;             ///< arrays: element type index
+    std::uint32_t element = 0;             ///< arrays, containers of the library: element type index
     std::uint32_t count = 0;               ///< arrays
     std::vector<std::string> enumerators;  ///< enums (value = position, or see enum_values)
     /// Value of each enumerator, parallel to `enumerators`.
@@ -93,6 +93,8 @@ struct TypeMeta {
         std::uint32_t offset = 0;
         /// Index in ProgramData::types.
         std::uint32_t type = 0;
+        /// A reference: the cell holds the address of an object of that type.
+        bool reference = false;
     };
     std::vector<Field> fields;  ///< records: every field, bases flattened
     bool library = false;       ///< records: of the standard library, whose fields the player does not know
@@ -107,7 +109,8 @@ struct VariableMeta {
     std::uint32_t type = 0;  ///< index in ProgramData::types
     /// A reference: the cell holds the address of the referred object.
     bool reference = false;
-    SourceRange scope;  ///< where it is visible
+    SourceRange scope;     ///< where it is visible
+    bool library = false;  ///< a global of the standard library, hidden from debuggers
 };
 
 /// A function of the program.
@@ -158,6 +161,9 @@ struct RecordMeta {
     /// Every polymorphic subobject.
     std::vector<Subobject> subobjects;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> virtual_bases;  ///< (record, offset)
+    /// Where a complete object has each class that some `dynamic_cast` asks for: (record, offset).
+    /// Without those that it has twice.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> casts;
 };
 
 /// A type some `throw` uses.

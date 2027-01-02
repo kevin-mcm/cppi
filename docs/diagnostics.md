@@ -20,6 +20,7 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0109 | `invalid-paste` | `left`, `right` | `##` joins two pieces that do not make one: `+` and `/`. |
 | E0110 | `expansion-too-large` | `limit` | The macros of the program write more than `limit` pieces of code. |
 | E0111 | `expanded-from` | `macro`, `text` | *Note* after a mistake in the code that a macro wrote: what the macro became (`'SIZE' becomes: 5;`). |
+| E0112 | `unknown-escape` | `escape` | *Warning*: a text or a character has a backslash before something that gives it no meaning, `"_/\_"`. The backslash is lost: `\\` writes one. |
 
 A mistake in the code that a macro wrote is reported where the macro is used.
 
@@ -32,7 +33,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0202 | `argument-count-mismatch` | `function`, `expected`, `actual` | Wrong number of arguments. |
 | E0203 | `argument-type-mismatch` | `function`, `index`, `expected`, `actual` | An argument has the wrong type. `index` starts at 1. |
 | E0204 | `not-callable` | `name` | Something that is not a function is called (`East()`). |
-| E0205 | `integer-out-of-range` | `literal` | A number does not fit in 64 bits. |
+| E0205 | `integer-out-of-range` | `literal` | A number does not fit in 64 bits, or the value of an enumerator in the type of its enum. |
 | E0206 | `function-not-called` | `name` | A function is used without `()`. *Warning* if it is a statement (`harvest;`), error if it is a value. |
 | E0207 | `expression-has-no-effect` | — | *Warning*: a statement that does nothing (`42;`). |
 | E0208 | `redefinition` | `name` | A name is declared twice in the same scope. |
@@ -58,7 +59,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0228 | `assignment-in-condition` | — | *Warning*: `if (x = 1)`; probably `==` was meant. |
 | E0229 | `reference-needs-lvalue` | `type` | Binding a non-`const` reference to a temporary. |
 | E0230 | `unsupported-type` | `name` | A type (or use of a type) this version does not support yet. |
-| E0231 | `declaration-not-allowed` | `construct` | A declaration that cannot appear there (e.g. a static data member). |
+| E0231 | `declaration-not-allowed` | `construct` | A declaration that cannot appear there (e.g. a function inside another). |
 | E0232 | `no-default-constructor` | `class` | An object is created without arguments but the class has no default constructor. |
 | E0233 | `nothing-to-override` | `function` | `override` on a function that does not override a virtual one. |
 | E0234 | `template-deduction` | `function` | The template arguments cannot be deduced from the call. |
@@ -71,6 +72,13 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0241 | `narrowing` | `from`, `to` | A conversion inside braces that may lose information, which C++11 forbids: `int{2.5}`, `int a[] = {2.5};`, `std::vector<int> v = {1.5};`. From a floating type to an integer always, and between integer types or to a floating type unless the value is a constant that fits. Not before C++11. |
 | E0242 | `designator-order` | `member` | A C++20 designated initializer out of place: `{.y = 2, .x = 5}` (not in declaration order), `{.x = 1, .x = 2}` (repeated), or `{.x = 1, 2}` (some elements designated and some not). `member` is the designator. A designator naming no member is E0218. |
 | E0243 | `template-too-deep` | `template` | The instances of a template need one another without end (`template <class T> int g(T t) { Box<T> b; return g(b); }`), or too many: more than 1024 one after another, more than 10000 in all, or types more than 128 deep one inside another (`Box<Box<Box<int>>>` is 3 deep). The case that stops it is probably missing. With `auto` as the return type, which is known only after binding the body, about 100 one inside another fit. It is reported where the template asks for the next one, and the analysis ends there. |
+| E0244 | `unused-result` | `function` | *Warning*: the result of a `[[nodiscard]]` function, or of one that returns a `[[nodiscard]]` class, is not used (C++17). |
+| E0245 | `deprecated-function` | `function`, `[reason]` | *Warning*: a call to a `[[deprecated("reason")]]` function (C++14). |
+| E0246 | `not-polymorphic` | `class` | `dynamic_cast` from a class without virtual functions, whose objects do not know their class. |
+| E0247 | `pack-not-expanded` | `name` | A pack (`Ts... args`, C++11) used without the `...` that repeats what uses it: `f(args)` instead of `f(args...)`. |
+| E0248 | `nothing-to-expand` | | `...` after something that names no pack: `f(x...)`, when `x` is one variable. |
+| E0249 | `pack-sizes-differ` | `first`, `second` | Two packs that are repeated together, `f(as, bs)...`, have a different number of elements. |
+| E0250 | `empty-fold` | `op` | A fold (C++17) of a pack without elements, `(args + ...)`: only `&&`, `\|\|` and `,` have a value for that. With a first value, `(0 + ... + args)`, it works with any number. |
 
 ## 3xx · Language features
 
@@ -109,9 +117,18 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | `variadic-macros` | C++11 | | `lambda-copies-this` | C++17 |
 | `va-opt` | C++20 | | `class-template-deduction` | C++17 |
 | `elifdef` | C++23 | | `multidimensional-subscript` | C++23 |
-| `user-defined-literals` | C++11 | | | |
+| `user-defined-literals` | C++11 | | `inherited-constructors` | C++11 |
+| `friends` | C++98 | | `attributes` | C++11 |
+| `static-locals` | C++98 | | `variable-templates` | C++14 |
+| `template-specialization` | C++98 | | `if-initializers` | C++17 |
+| `dynamic-cast` | C++98 | | `fold-expressions` | C++17 |
+| `unions` | C++98 | | `nested-namespaces` | C++17 |
+| `variadic-templates` | C++11 | | `using-enum` | C++20 |
+| `decltype` | C++11 | | `template-lambdas` | C++20 |
+| `trailing-return-types` | C++11 | | `constinit` | C++20 |
+| `raw-strings` | C++11 | | | |
 
-`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) is recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
+`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) and `unions` are recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
 
 ## 4xx · Execution
 

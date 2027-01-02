@@ -13,7 +13,9 @@
 #include <cppi/Diagnostic.hpp>
 
 #include <set>
+#include <string>
 #include <string_view>
+#include <vector>
 
 TEST(Diagnostics, DiagnosticCodesHaveStableIdsAndKeys) {
     EXPECT_EQ(cppi::diag_id(cppi::DiagCode::UnknownFunction), "E0200");
@@ -104,4 +106,84 @@ TEST(Diagnostics, AMemberOfALibraryClassCanHaveItsOwnStandard) {
     EXPECT_EQ(d.arg_text("standard"), "C++23");
     EXPECT_EQ(d.range.begin.line, 2);
     EXPECT_EQ(library_error(source, cppi::Standard::Cpp23).code, cppi::DiagCode{});
+}
+
+// =============================================================================
+// Attributes
+// =============================================================================
+
+namespace {
+
+/// The warnings of a program that must compile, as "code line:column function (reason)".
+std::vector<std::string> warnings(std::string_view source) {
+    const auto r = cppi_test::run(source, cppi_test::standard(cppi::Standard::Cpp17));
+    EXPECT_TRUE(r.compiled.ok()) << source;
+    std::vector<std::string> out;
+    for (const auto& d : r.compiled.diagnostics) {
+        EXPECT_EQ(d.severity, cppi::Severity::Warning);
+        std::string line = std::string(cppi::diag_id(d.code)) + " " + std::to_string(d.range.begin.line) + ":" +
+                           std::to_string(d.range.begin.column) + " " + d.arg_text("function");
+        if (const std::string reason = d.arg_text("reason"); !reason.empty()) {
+            line += " (" + reason + ")";
+        }
+        out.push_back(line);
+    }
+    return out;
+}
+
+using Warnings = std::vector<std::string>;
+
+}  // namespace
+
+TEST(Attributes, AnUnusedResultOfANodiscardFunctionIsAWarning) {
+    EXPECT_EQ(warnings("[[nodiscard]] int f() { return 1; }\n"
+                       "int main() {\n"
+                       "    f();\n"
+                       "    int a = f();\n"
+                       "    (void)f();\n"
+                       "    return a;\n"
+                       "}"),
+              (Warnings{"E0244 3:5 f"}));
+}
+
+TEST(Attributes, ANodiscardClassIsAWarningInEveryFunctionThatReturnsIt) {
+    EXPECT_EQ(warnings("struct [[nodiscard]] Result { int code; };\n"
+                       "struct Robot { Result move() { return Result{1}; } };\n"
+                       "Result go() { return Robot().move(); }\n"
+                       "int main() {\n"
+                       "    Robot r;\n"
+                       "    r.move();\n"
+                       "    go();\n"
+                       "    return go().code;\n"
+                       "}"),
+              (Warnings{"E0244 6:5 Robot::move", "E0244 7:5 go"}));
+}
+
+TEST(Attributes, ACallToADeprecatedFunctionIsAWarningWithItsReason) {
+    EXPECT_EQ(warnings("[[deprecated(\"use plant\")]] void sow() {}\n"
+                       "[[deprecated]] int old(int a) { return a; }\n"
+                       "int main() {\n"
+                       "    sow();\n"
+                       "    return old(0);\n"
+                       "}"),
+              (Warnings{"E0245 4:5 sow (use plant)", "E0245 5:12 old"}));
+}
+
+TEST(Attributes, TheOneOfADeclarationCountsForItsDefinition) {
+    EXPECT_EQ(warnings("[[nodiscard]] int f();\n"
+                       "int main() { f(); }\n"
+                       "int f() { return 1; }"),
+              (Warnings{"E0244 2:14 f"}));
+}
+
+TEST(Attributes, OthersChangeNothing) {
+    EXPECT_EQ(warnings("[[maybe_unused]] int f([[maybe_unused]] int a) { return 1; }\n"
+                       "int main() {\n"
+                       "    [[maybe_unused]] int b = f(1);\n"
+                       "    switch (f(2)) {\n"
+                       "        case 1: f(3); [[fallthrough]];\n"
+                       "        default: break;\n"
+                       "    }\n"
+                       "}"),
+              (Warnings{}));
 }

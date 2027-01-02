@@ -64,7 +64,7 @@ Conv narrowing(TypeKind to) {
 }  // namespace
 
 ScalarKind ImplicitConversions::scalar_kind(const TypeTable& types, TypeRef type) {
-    switch (types.kind(type)) {
+    switch (types.kind(types.value_type(type))) {
         case TypeKind::Long: return ScalarKind::Int64;
         case TypeKind::ULong: return ScalarKind::UInt64;
         case TypeKind::UInt: return ScalarKind::UInt32;
@@ -92,7 +92,7 @@ TypeRef ImplicitConversions::promoted(TypeRef type) const {
         case TypeKind::UChar:
         case TypeKind::Short:
         case TypeKind::UShort: return TypeTable::kInt;
-        case TypeKind::Enum: return types_.is_scoped_enum(type) ? type : TypeTable::kInt;
+        case TypeKind::Enum: return types_.is_scoped_enum(type) ? type : promoted(types_.value_type(type));
         default: return type;
     }
 }
@@ -132,13 +132,16 @@ ConversionRank ImplicitConversions::rank(const BExpr& from, TypeRef to) const {
         return ConversionRank::None;  // nothing converts implicitly to an enum
     }
     if (tk == TypeKind::Bool) {
-        if (types_.is_arithmetic(f) || fk == TypeKind::Pointer) {
+        if (types_.is_arithmetic(f)) {
             return ConversionRank::Conversion;
         }
-        return ConversionRank::None;
+        return fk == TypeKind::Pointer ? ConversionRank::PointerToBool : ConversionRank::None;
     }
     if (types_.is_arithmetic(to) && types_.is_arithmetic(f)) {
-        if (tk == TypeKind::Int && promoted(f) == TypeTable::kInt) {
+        if (fk == TypeKind::Enum && types_.enum_info(f).fixed && types_.value_type(f) == to) {
+            return ConversionRank::EnumValue;
+        }
+        if (promoted(f) == to) {
             return ConversionRank::Promotion;
         }
         return ConversionRank::Conversion;
@@ -157,6 +160,9 @@ ConversionRank ImplicitConversions::rank(const BExpr& from, TypeRef to) const {
         }
         if (fi.target == ti.target) {
             return ConversionRank::Exact;  // adds const
+        }
+        if (types_.is_void(ti.target)) {
+            return ConversionRank::ToVoidPointer;
         }
         if (types_.is_record(fi.target) && types_.is_record(ti.target)) {
             auto path = hierarchy_.find_base(types_.info(fi.target).decl, types_.info(ti.target).decl);
@@ -188,8 +194,8 @@ BExprPtr ImplicitConversions::wrap(BExprPtr expr, Conv conv, TypeRef to) {
 }
 
 BExprPtr ImplicitConversions::arithmetic(BExprPtr expr, TypeRef to) const {
-    const TypeKind fk = types_.kind(expr->type);
-    const TypeKind tk = types_.kind(to);
+    const TypeKind fk = types_.kind(types_.value_type(expr->type));
+    const TypeKind tk = types_.kind(types_.value_type(to));
 
     if (auto* c = std::get_if<BConst>(&expr->node)) {  // constant folding
         std::int64_t bits = c->bits;
@@ -218,8 +224,8 @@ BExprPtr ImplicitConversions::arithmetic(BExprPtr expr, TypeRef to) const {
 }
 
 BExprPtr ImplicitConversions::runtime_arithmetic(BExprPtr expr, TypeRef to) const {
-    const TypeKind fk = types_.kind(expr->type);
-    const TypeKind tk = types_.kind(to);
+    const TypeKind fk = types_.kind(types_.value_type(expr->type));
+    const TypeKind tk = types_.kind(types_.value_type(to));
     if (tk == TypeKind::Bool) {
         return wrap(std::move(expr), fk == TypeKind::Double ? Conv::DoubleToBool : Conv::IntToBool, to);
     }
@@ -326,18 +332,17 @@ bool ImplicitConversions::can_cast(const BExpr& from, TypeRef to) const {
     if (fk == TypeKind::Pointer && tk == TypeKind::Pointer) {
         const TypeRef ft = types_.info(from.type).target;
         const TypeRef tt = types_.info(to).target;
+        if (types_.is_void(ft)) {
+            return !types_.info(from.type).target_const || types_.info(to).target_const;
+        }
         if (types_.is_record(ft) && types_.is_record(tt)) {
             return hierarchy_.find_base(types_.info(tt).decl, types_.info(ft).decl).has_value();  // downcast
         }
     }
-    return tk == TypeKind::Void;
+    return false;
 }
 
 BExprPtr ImplicitConversions::cast(BExprPtr expr, TypeRef to) const {
-    if (types_.kind(to) == TypeKind::Void) {
-        expr->type = to;
-        return expr;
-    }
     if (rank(*expr, to) != ConversionRank::None) {
         return convert(std::move(expr), to);
     }
@@ -346,7 +351,8 @@ BExprPtr ImplicitConversions::cast(BExprPtr expr, TypeRef to) const {
     if ((is_int_like(fk) || fk == TypeKind::Double) && (is_int_like(tk) || tk == TypeKind::Double)) {
         return arithmetic(std::move(expr), to);
     }
-    if (fk == TypeKind::Pointer && tk == TypeKind::Pointer) {  // static downcast
+    if (fk == TypeKind::Pointer && tk == TypeKind::Pointer && !types_.is_void(types_.info(expr->type).target)) {
+        // static downcast
         const TypeRef ft = types_.info(expr->type).target;
         const TypeRef tt = types_.info(to).target;
         auto path = hierarchy_.find_base(types_.info(tt).decl, types_.info(ft).decl);

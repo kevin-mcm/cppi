@@ -1,6 +1,6 @@
 # 0008. The standard library as a C++ prelude
 
-**Status:** Accepted
+**Status:** Accepted, and extended in 1.2.0 with parts
 
 ## Context
 
@@ -18,6 +18,7 @@ The standard library is written in the subset of C++ that cppi supports (`src/li
 ## Consequences
 
 - The library automatically benefits from every memory check: an out-of-range `v[10]` is reported as E0503 at the player's line, a dangling `unique_ptr` as a use after free.
-- Adding a container or an algorithm is writing C++, not changing the VM. Its limits are the interpreter's limits (for example, no member templates yet, so `emplace_back` is missing).
-- Each compilation pays to bind the prelude (a few milliseconds in Debug). `ProgramCache` hides it when the code does not change; if it ever matters, the bound prelude could be cached per `HostRegistry`.
+- Adding a container or an algorithm is writing C++, not changing the VM. Its limits are the interpreter's limits.
+- Each compilation pays to bind the library (a few milliseconds in Debug), and the more it holds, the more it costs. So only what nearly every program uses is in the prelude. The rest is in parts (`src/library/LibraryParts.hpp`), each with the list of its names: a part is bound only with the programs that have one of those words, and the parts that it uses come with it. A word that is also common in programs (`left`, `fixed`, `hex`) only counts where it can be the library's.
+- `ProgramCache` hides the cost when the code does not change.
 - The library is a simplified, teaching-oriented subset. It does not try to match the standard's complexity guarantees or every overload.

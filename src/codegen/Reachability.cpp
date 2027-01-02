@@ -75,6 +75,7 @@ void Reachability::statement(const BStmt& s) {
                    [&](const BBlock& b) {
                        statements(b.statements);
                        statements(b.cleanup);
+                       statements(b.unwind);
                    },
                    [&](const BIf& i) {
                        expression(i.condition);
@@ -124,6 +125,8 @@ void Reachability::statement(const BStmt& s) {
                        statement(*t.body);
                        statements(t.handlers);
                    },
+                   [&](const BOnce& o) { statement(*o.body); },
+                   [&](const BRelease& r) { statements(r.destroyed); },
                    [&](const auto&) {},
                },
                s.node);

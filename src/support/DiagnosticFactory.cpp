@@ -90,6 +90,10 @@ Diagnostic DiagnosticFactory::expanded_from(SourceRange range, std::string_view 
                 Severity::Note);
 }
 
+Diagnostic DiagnosticFactory::unknown_escape(SourceRange range, std::string_view escape) {
+    return make(DiagCode::UnknownEscape, range, {{"escape", std::string(escape)}}, Severity::Warning);
+}
+
 Diagnostic DiagnosticFactory::unknown_function(SourceRange range, const std::string& name,
                                                const std::optional<std::string>& suggestion) {
     return make(DiagCode::UnknownFunction, range, name_with_suggestion(name, suggestion));
@@ -368,6 +372,40 @@ Diagnostic DiagnosticFactory::designator_order(SourceRange range, const std::str
 
 Diagnostic DiagnosticFactory::template_too_deep(SourceRange range, const std::string& name) {
     return make(DiagCode::TemplateTooDeep, range, {{"template", name}});
+}
+
+Diagnostic DiagnosticFactory::unused_result(SourceRange range, const std::string& function) {
+    return make(DiagCode::UnusedResult, range, {{"function", function}}, Severity::Warning);
+}
+
+Diagnostic DiagnosticFactory::not_polymorphic(SourceRange range, const std::string& name) {
+    return make(DiagCode::NotPolymorphic, range, {{"class", name}});
+}
+
+Diagnostic DiagnosticFactory::pack_not_expanded(SourceRange range, const std::string& name) {
+    return make(DiagCode::PackNotExpanded, range, {{"name", name}});
+}
+
+Diagnostic DiagnosticFactory::nothing_to_expand(SourceRange range) {
+    return make(DiagCode::NothingToExpand, range, {});
+}
+
+Diagnostic DiagnosticFactory::pack_sizes_differ(SourceRange range, std::size_t first, std::size_t second) {
+    return make(DiagCode::PackSizesDiffer, range,
+                {{"first", std::to_string(first)}, {"second", std::to_string(second)}});
+}
+
+Diagnostic DiagnosticFactory::empty_fold(SourceRange range, const std::string& op) {
+    return make(DiagCode::EmptyFold, range, {{"op", op}});
+}
+
+Diagnostic DiagnosticFactory::deprecated_function(SourceRange range, const std::string& function,
+                                                  const std::string& reason) {
+    std::vector<DiagArg> args{{"function", function}};
+    if (!reason.empty()) {
+        args.push_back({"reason", reason});
+    }
+    return make(DiagCode::DeprecatedFunction, range, std::move(args), Severity::Warning);
 }
 
 Diagnostic DiagnosticFactory::constraints_not_satisfied(SourceRange range, std::string_view function,

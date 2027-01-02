@@ -53,6 +53,8 @@ public:
     [[nodiscard]] static Diagnostic expansion_too_large(SourceRange range, std::uint32_t limit);
     /// DiagCode::ExpandedFrom (E0111); note; args: macro, text.
     [[nodiscard]] static Diagnostic expanded_from(SourceRange range, std::string_view macro, std::string_view text);
+    /// DiagCode::UnknownEscape (E0112); warning; args: escape.
+    [[nodiscard]] static Diagnostic unknown_escape(SourceRange range, std::string_view escape);
 
     // --- 2xx semantic -----------------------------------------------------
     /// DiagCode::UnknownFunction (E0200); args: name, [suggestion].
@@ -204,6 +206,21 @@ public:
     [[nodiscard]] static Diagnostic designator_order(SourceRange range, const std::string& member);
     /// DiagCode::TemplateTooDeep (E0243); args: template.
     [[nodiscard]] static Diagnostic template_too_deep(SourceRange range, const std::string& name);
+    /// DiagCode::UnusedResult (E0244); warning; args: function.
+    [[nodiscard]] static Diagnostic unused_result(SourceRange range, const std::string& function);
+    /// DiagCode::NotPolymorphic (E0246); args: class.
+    [[nodiscard]] static Diagnostic not_polymorphic(SourceRange range, const std::string& name);
+    /// DiagCode::DeprecatedFunction (E0245); warning; args: function, [reason].
+    [[nodiscard]] static Diagnostic deprecated_function(SourceRange range, const std::string& function,
+                                                        const std::string& reason);
+    /// DiagCode::PackNotExpanded (E0247); args: name.
+    [[nodiscard]] static Diagnostic pack_not_expanded(SourceRange range, const std::string& name);
+    /// DiagCode::NothingToExpand (E0248).
+    [[nodiscard]] static Diagnostic nothing_to_expand(SourceRange range);
+    /// DiagCode::PackSizesDiffer (E0249); args: first, second.
+    [[nodiscard]] static Diagnostic pack_sizes_differ(SourceRange range, std::size_t first, std::size_t second);
+    /// DiagCode::EmptyFold (E0250); args: op.
+    [[nodiscard]] static Diagnostic empty_fold(SourceRange range, const std::string& op);
 
     // --- 5xx undefined behavior ----------------------------------------------
     /// Any 5xx diagnostic whose only arguments are given here.

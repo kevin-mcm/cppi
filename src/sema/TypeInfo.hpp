@@ -59,6 +59,11 @@ enum class TypeKind : std::uint8_t {
     /// A function type `int(int)`: `decl` indexes the TypeTable's signatures. Only
     /// pointers to it (`int (*)(int)`) are values.
     Function,
+    /// `const int` as a template argument: `target` is the type. Everywhere else, what is
+    /// declared with a type says by itself that it is const.
+    Const,
+    /// What the pack `Ts...` of a template stands for: `decl` indexes the TypeTable's packs.
+    Pack,
 };
 
 /// One entry of the TypeTable.

@@ -49,8 +49,8 @@ private:
         s.node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
         return s;
     }
-    /// A sub-statement (if/loop body) in its own scope.
-    BStmtPtr bind_substatement(const ast::Stmt* stmt, SourceRange range);
+    /// A sub-statement (if/loop body) in its own scope; `outer` is where the statement that holds it is.
+    BStmtPtr bind_substatement(const ast::Stmt* stmt, SourceRange outer);
     /// An expression statement (destroying its temporaries).
     void bind_expression(const ast::ExprStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// The prelude's in-place operations on raw storage (std::vector):
@@ -61,8 +61,9 @@ private:
     bool bind_in_place(const ast::CallExpr& call, SourceRange range, std::vector<BStmt>& out);
     /// The range of `for (x : {1, 2, 3})`: a temporary std::initializer_list.
     BExprPtr braced_range(const ast::InitList& list, SourceRange range);
-    /// Condition with an optional declaration; declarations go into `pre`.
-    std::optional<BExpr> bind_condition(const ast::Condition& c, std::vector<BStmt>& pre);
+    /// Condition with an optional declaration; declarations go into `pre`, which ends up as the place for what they
+    /// are alive in.
+    std::optional<BExpr> bind_condition(const ast::Condition& c, std::vector<BStmt>*& pre);
     // A template that returns `auto` is bound while its caller is (Nesting), so
     // what these steps need after the statements inside is kept in functions of
     // its own, off the stack meanwhile.
@@ -77,12 +78,8 @@ private:
     void bind_nested_block(const ast::Block& block, SourceRange range, std::vector<BStmt>& out);
     /// `break` or `continue`.
     void bind_jump(bool is_break, SourceRange range, std::vector<BStmt>& out) const;
-    /// `using std::cout;` or `using namespace std;`.
-    void bind_using(const ast::UsingDecl& u, SourceRange range);
     /// `if` / `if constexpr`.
     void bind_if(const ast::IfStmt& s, SourceRange range, std::vector<BStmt>& out);
-    /// Adds a bound `if` to `out`, in the block of what its condition declares (`outer`).
-    static void add_if(BIf node, BBlock outer, SourceRange range, std::vector<BStmt>& out);
     /// `while`.
     void bind_while(const ast::WhileStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// `do ... while`.
@@ -94,10 +91,15 @@ private:
     /// Range-based `for` over a class, through its begin() and end().
     void bind_range_for_class(const ast::RangeForStmt& s, BExprPtr container, SourceRange range,
                               std::vector<BStmt>& out);
+    /// The same when they give objects with `!=`, `++` and `*`. `outer` has what goes before the loop.
+    void bind_range_for_iterators(const ast::RangeForStmt& s, BExprPtr begin, BExprPtr end, SourceRange range,
+                                  BBlock outer, std::vector<BStmt>& out);
     /// `return`.
     void bind_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// The first `return` of a lambda without `-> T` or an `auto` function: it decides the type.
     void bind_first_return(const ast::ReturnStmt& s, SourceRange range, std::vector<BStmt>& out);
+    /// The type that `decl`, which returns `auto&`, `auto*` or `decltype(auto)`, gets from `return value;`.
+    [[nodiscard]] std::optional<TypeRef> deduced_return(const ast::FunctionDecl& decl, const ast::Expr& value);
     /// Adds the evaluation of `value` to `out`.
     static void add_expression(BExprPtr value, SourceRange range, std::vector<BStmt>& out);
     /// Where the function being bound builds the record it returns.

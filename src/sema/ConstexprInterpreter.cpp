@@ -9,6 +9,7 @@
 #include "sema/Intrinsics.hpp"
 #include "support/Overloaded.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <utility>
 #include <variant>
@@ -46,6 +47,14 @@ std::optional<ConstEvaluator::Value> ConstexprInterpreter::as_value(std::int64_t
     return ConstEvaluator::Value{false, bits, 0};
 }
 
+bool ConstexprInterpreter::evaluable(TypeRef type) const {
+    if (types_.is_reference(type)) {
+        const TypeInfo& info = types_.info(type);
+        return info.target_const && !types_.is_rvalue_reference(type) && evaluable(info.target);
+    }
+    return types_.is_scalar(type) && !types_.is_pointer(type);
+}
+
 std::optional<std::int64_t> ConstexprInterpreter::call(std::uint32_t function, const std::vector<std::int64_t>& args) {
     if (function >= functions_.size() || function >= program_.functions.size()) {
         return std::nullopt;
@@ -61,14 +70,12 @@ std::optional<std::int64_t> ConstexprInterpreter::call(std::uint32_t function, c
     }
     const BoundFunction& bound = program_.functions[function];
     const bool has_this = fn.record && !fn.is_static;
-    if (!fn.is_constexpr || !fn.defined || has_this || !types_.is_scalar(fn.return_type) ||
-        types_.is_pointer(fn.return_type) || args.size() != fn.params.size() || bound.params.size() != args.size()) {
+    if (!fn.is_constexpr || !fn.defined || has_this || !evaluable(fn.return_type) || args.size() != fn.params.size() ||
+        bound.params.size() != args.size()) {
         return std::nullopt;
     }
-    for (const ParamInfo& p : fn.params) {
-        if (!types_.is_scalar(p.type) || types_.is_pointer(p.type)) {
-            return std::nullopt;  // references, pointers and objects need memory
-        }
+    if (!std::ranges::all_of(fn.params, [&](const ParamInfo& p) { return evaluable(p.type); })) {
+        return std::nullopt;  // pointers, objects and the references that change something need memory
     }
     if (depth_ == 0) {
         steps_ = 0;
@@ -231,11 +238,8 @@ ConstexprInterpreter::Flow ConstexprInterpreter::run(const BStmt& stmt, ConstEva
 }
 
 std::optional<std::int64_t> ConstexprInterpreter::value(const BExpr& expr, ConstEvaluator::Frame& frame) const {
-    auto v = evaluator_.eval(expr, &frame);
-    if (!v) {
-        return std::nullopt;
-    }
-    return to_bits(*v);
+    const auto v = types_.is_pointer(expr.type) ? evaluator_.referred(expr, &frame) : evaluator_.eval(expr, &frame);
+    return v ? std::optional(to_bits(*v)) : std::nullopt;
 }
 
 std::optional<std::uint32_t> ConstexprInterpreter::cell(const BExpr& lvalue, ConstEvaluator::Frame& frame) const {
@@ -264,6 +268,9 @@ std::optional<std::uint32_t> ConstexprInterpreter::cell(const BExpr& lvalue, Con
 }
 
 std::optional<std::int64_t> ConstexprInterpreter::load(const BExpr& lvalue, ConstEvaluator::Frame& frame) const {
+    if (const auto* var = std::get_if<BVar>(&lvalue.node); var != nullptr && var->reference) {
+        return var->global || var->offset >= frame.size() ? std::nullopt : frame[var->offset];
+    }
     auto c = cell(lvalue, frame);
     if (!c) {
         return std::nullopt;

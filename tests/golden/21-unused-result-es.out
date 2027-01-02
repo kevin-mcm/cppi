@@ -1,0 +1,21 @@
+Mundo inicial:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Salida:
+planted
+
+Mundo final:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Resultado: completado
+Operaciones: 15 / 10000
+Heno: 0
+Posición: (0, 0)

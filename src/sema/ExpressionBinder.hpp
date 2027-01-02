@@ -12,15 +12,20 @@
 
 #include "sema/AnalysisContext.hpp"
 #include "sema/BoundTree.hpp"
+#include "sema/ConstEvaluator.hpp"
 #include "sema/MemberLookup.hpp"
 #include "sema/Symbol.hpp"
+#include "sema/TypeResolver.hpp"
 
 #include "ast/Expr.hpp"
 
+#include <bit>
 #include <cstdint>
+#include <functional>
 #include <optional>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace cppi::sema {
@@ -46,6 +51,14 @@ public:
     /// A condition (if, while, &&...): converted to bool.
     [[nodiscard]] BExprPtr bind_condition(const ast::Expr& expr);
 
+    /// The operand of `sizeof` or `decltype`: nothing of it is run.
+    BExprPtr bind_unevaluated(const ast::Expr& expr);
+    /// The type that `decltype(expr)` names, or nullopt after reporting why it is invalid.
+    std::optional<ResolvedType> decltype_of(const ast::Expr& expr);
+    /// True for the object that a call or `T(...)` makes: it ends with the expression.
+    [[nodiscard]] static bool makes_object(const BExpr& expr);
+    /// A parameter that is never given a value: `requires (T a) { a + a; }`, `auto f(T a) -> decltype(a + a)`.
+    void declare_parameter(const std::string& name, const ResolvedType& type);
     /// `expr` as an rvalue: scalars are loaded, arrays decay to pointers.
     [[nodiscard]] BExprPtr to_rvalue(BExprPtr expr);
     /// `rvalue` implicitly converted to `to` (through a conversion operator for
@@ -64,8 +77,17 @@ public:
     /// What a callee receives for a parameter of type `param`.
     [[nodiscard]] BExprPtr as_argument(BExprPtr arg, TypeRef param);
 
+    /// The object that `pointer`, the cell of a member that is a reference, points to.
+    [[nodiscard]] BExprPtr referred(BExprPtr pointer) const;
+
     /// A temporary in the current frame holding the scalar `value`.
     [[nodiscard]] BExprPtr materialize(BExprPtr value);
+
+    /// An object of class `type`: a temporary. If the expression being bound is what names it, as
+    /// `Cow(3)` does, it can be the result of the function: see bind_result. `build` constructs it
+    /// in the lvalue that it gets.
+    [[nodiscard]] BExprPtr create_object(TypeRef type, SourceRange range, bool named,
+                                         const std::function<bool(BExprPtr target, std::vector<BStmt>& out)>& build);
 
     /// `this` inside a member function (a pointer rvalue), or null.
     [[nodiscard]] BExprPtr this_pointer(SourceRange range);
@@ -81,6 +103,16 @@ public:
 
     /// Member lookup, shared with the other binders.
     [[nodiscard]] MemberLookup& members() noexcept { return members_; }
+    /// The access of the member function `function`, which an object of class `found_in` has, and the class
+    /// that gives it: the one that declares it or, with `using Base::grow;`, `found_in`.
+    [[nodiscard]] std::pair<ast::Access, std::uint32_t> access_of(std::uint32_t function, std::uint32_t found_in) const;
+    /// True if the code being bound can use a member of class `owner` declared with `access`.
+    [[nodiscard]] bool may_use(ast::Access access, std::uint32_t owner) const {
+        if (ctx_.fn == nullptr) {
+            return members_.accessible(access, owner, std::nullopt);
+        }
+        return members_.accessible(access, owner, ctx_.class_around(), ctx_.functions[ctx_.fn->function].friend_of);
+    }
 
     /// Whether `name`, alone in the function being bound, is a data member or a member function:
     /// of its class, of its bases or, in a lambda, of what it captured.
@@ -92,6 +124,10 @@ public:
         return call_candidates(name, {}, std::move(args), range, range, std::move(object), true);
     }
 
+    /// `object.begin()` or, if its class has no such member, `begin(object)`, a function of the
+    /// namespace of the class: how `for (x : object)` gets where it starts and ends.
+    [[nodiscard]] BExprPtr range_limit(BExprPtr object, const std::string& name, SourceRange range);
+
     /// Calls `name`: one of `candidates` or, with an `object`, one of its
     /// member functions (dispatched virtually if `dynamic`) or one of the
     /// `member_templates` instances. `templates_only`: `obj.f<int>()`.
@@ -99,6 +135,13 @@ public:
                              SourceRange range, SourceRange callee_range, BExprPtr object, bool dynamic,
                              const std::vector<Callee>& member_templates = {}, bool templates_only = false);
 
+    /// What `expr` gives, for a function that returns a `type`. If it is an object that it creates,
+    /// as `Cow(3)` or a call to another function, that is the result itself, `result()`: nothing is
+    /// copied. `in_place` says so.
+    BExprPtr bind_result(const ast::Expr& expr, TypeRef type, const std::function<BExprPtr()>& result, bool& in_place);
+
+    /// `new T{a, b}` for a class whose members or list take the values.
+    BExprPtr new_from_list(BNew node, const ast::InitList& list, TypeRef type, bool is_const, SourceRange range);
     /// `new T(source)` for a class copied cell by cell.
     BExprPtr heap_copy(BNew node, BExprPtr source, TypeRef type, bool is_const, SourceRange range);
     /// `requires (T a) { a + a; }`: a compile-time bool.
@@ -113,14 +156,21 @@ public:
     BExprPtr call_value(BExprPtr callee, std::span<const ast::Expr> written, SourceRange range,
                         SourceRange callee_range, bool invoked);
 
+    /// `T(args)`: a temporary of a class, a number converted to `T`, or zero without arguments.
+    [[nodiscard]] BExprPtr functional_cast(TypeRef type, std::vector<BExprPtr> args, SourceRange range);
     /// `Point(1, 2)`: a temporary object built by a constructor.
-    [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range);
+    [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range,
+                                               bool named = false);
     /// A temporary of `type` list-initialized from `list` (an argument
     /// `{5, 2}`, `v = {4, 5}`, `for (int x : {1, 2})`).
-    [[nodiscard]] BExprPtr list_temporary(TypeRef type, const ast::InitList& list, SourceRange range);
+    [[nodiscard]] BExprPtr list_temporary(TypeRef type, const ast::InitList& list, SourceRange range,
+                                          bool named = false);
 
     /// A pointer to free function `function` (its id + 1), as `twice` or `&twice`.
     BExprPtr function_pointer(std::uint32_t function, SourceRange range);
+    /// The value of `call`, to a function that returns `type`: what a reference refers to, and an object in a
+    /// temporary.
+    BExprPtr returned(BCall call, TypeRef type, SourceRange range);
     /// A call through the function pointer `target`.
     BExprPtr indirect_call(BExprPtr target, std::vector<BExprPtr> args, SourceRange range);
     /// `std::get<I>(t)` on a std::tuple or std::pair: element I; null if `c` is not that.
@@ -154,8 +204,19 @@ public:
     [[nodiscard]] static BExprPtr constant(TypeRef type, std::int64_t bits, SourceRange range) {
         return make(type, false, range, BConst{bits});
     }
+    /// The constant of `type` whose value is `value`.
+    [[nodiscard]] static BExprPtr constant(TypeRef type, const ConstEvaluator::Value& value, SourceRange range) {
+        return constant(type, value.is_double ? std::bit_cast<std::int64_t>(value.d) : value.i, range);
+    }
+    /// The static data member or the constant of a class that `member` is.
+    [[nodiscard]] BExprPtr static_value(const Symbol& member, const std::string& name, SourceRange range) const;
+    /// What `name` is where the program is now. Of a name that nobody declares, the function of C.
+    [[nodiscard]] Symbol* find(const std::string& name) const;
     /// The variable `symbol` names, checking access to static data members.
     [[nodiscard]] BExprPtr variable(const Symbol& symbol, const std::string& name, SourceRange range) const;
+    /// The frame slot of the object that `expr` creates: whoever receives it can keep it there.
+    /// @return nullopt if `expr` creates none, or if it is a value.
+    [[nodiscard]] static std::optional<std::uint32_t> object_slot(const BExpr& expr);
     /// A static data member of `record` (or of a base), or nullptr.
     [[nodiscard]] Symbol* static_member(std::uint32_t record, std::string_view name) const;
 
@@ -173,6 +234,8 @@ private:
     BExprPtr from_symbol(Symbol& found, const std::string& name, SourceRange range, Use use);
     /// A call expression: free function, host function, constructor, function object...
     BExprPtr call(const ast::CallExpr& call, SourceRange range);
+    /// A call to the member template that `c` names, of the class `record`.
+    BExprPtr call_member_template(const ast::CallExpr& c, std::uint32_t record, SourceRange range);
     /// `object.f(args)` / `pointer->f(args)`.
     BExprPtr method_call(const ast::CallExpr& call, const ast::MemberExpr& callee, SourceRange range);
     /// A unary operator (built-in or overloaded).
@@ -219,9 +282,18 @@ private:
     BExprPtr through_arrow(BExprPtr base, SourceRange range);
     /// The class that an expression like `Point` or `Box<int>` names, or nullopt if it is no class; the
     /// inner nullopt: it is one, but not valid (already reported).
-    std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr);
+    [[nodiscard]] std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr) const;
+    /// `static_cast<type>(object)` for a reference: the same object, as its class, a base or a class
+    /// derived from it. Nullptr, with `object` as it was, for any other type: it is converted.
+    BExprPtr cast_to_reference(BExprPtr& object, TypeRef type, SourceRange range);
+    /// `const_cast<type>(expr)`: the same object, which can be changed or not as `type` says.
+    BExprPtr const_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range);
+    /// `dynamic_cast<type>(expr)`: null, or std::bad_cast for a reference, if the object is not of that class.
+    BExprPtr dynamic_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range);
     /// `sizeof`.
     BExprPtr size_of(const ast::SizeofExpr& s, SourceRange range);
+    /// The type of the data member that `desc`, which reads like a type, names: `Point::x`.
+    std::optional<TypeRef> named_member(const ast::TypeDesc& desc);
     /// `new`.
     BExprPtr new_expr(const ast::NewExpr& n, SourceRange range);
     /// `delete` / `delete[]`.
@@ -231,7 +303,7 @@ private:
 
     /// Overloaded operators: is there a user-declared `name` (e.g. "operator+")
     /// for these operand types? Then calls it.
-    [[nodiscard]] bool has_operator(std::string_view name, const BExpr& lhs, const BExpr* rhs);
+    [[nodiscard]] bool has_operator(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// The operators that the class of a left operand has as members.
     struct MemberOperators {
         bool found = false;                          ///< some take that many operands, whatever their types
@@ -240,8 +312,15 @@ private:
     };
     /// The member operators called `name` for these operands (`rhs` is null for a unary one).
     [[nodiscard]] MemberOperators member_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
+    /// Argument-dependent lookup: adds to `out` the functions called `name` of the namespaces that the classes
+    /// of `args` belong to, and the friends of those classes ([basic.lookup.argdep]).
+    void add_associated(const std::string& name, const std::vector<const BExpr*>& args, SourceRange range,
+                        std::vector<Callee>& out);
+    /// Adds to `out` the functions and the instances for `args` of the function templates that `symbol` names.
+    void add_functions(const Symbol* symbol, const std::vector<const BExpr*>& args, SourceRange range,
+                       std::vector<Callee>& out) const;
     /// Non-member operator functions named `name` that could take these operands.
-    [[nodiscard]] std::vector<Callee> free_operators(std::string_view name, const BExpr& lhs, const BExpr* rhs);
+    [[nodiscard]] std::vector<Callee> free_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// Calls the overloaded operator `name` with one or two operands.
     BExprPtr call_operator(const std::string& name, BExprPtr lhs, BExprPtr rhs, SourceRange range);
 
@@ -256,6 +335,16 @@ private:
     AnalysisContext& ctx_;
     /// Finds members of classes.
     MemberLookup members_;
+    /// The expression being bound, the innermost one.
+    const ast::Expr* current_ = nullptr;
+    /// Where to create the object that an expression makes, if it makes a `type`: see bind_result.
+    struct Place {
+        const ast::Expr* expr = nullptr;
+        TypeRef type = TypeTable::kVoid;
+        const std::function<BExprPtr()>* target = nullptr;
+        bool used = false;
+    };
+    Place place_;
 };
 
 }  // namespace cppi::sema

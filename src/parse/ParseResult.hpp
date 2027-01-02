@@ -19,6 +19,7 @@ struct ParseResult {
     /// The AST; meaningful only when ok().
     ast::TranslationUnit unit;
     std::vector<Diagnostic> diagnostics;  ///< syntax errors only
+    std::vector<Diagnostic> warnings;     ///< about a program without syntax errors
 
     /// @return true if there were no syntax errors.
     [[nodiscard]] bool ok() const noexcept { return diagnostics.empty(); }

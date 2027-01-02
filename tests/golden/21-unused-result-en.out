@@ -1,0 +1,21 @@
+Initial world:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Output:
+planted
+
+Final world:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Result: completed
+Operations: 15 / 10000
+Hay: 0
+Position: (0, 0)

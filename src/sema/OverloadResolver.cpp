@@ -8,6 +8,7 @@
 
 #include "sema/ExpressionBinder.hpp"
 #include "sema/InitializerBinder.hpp"
+#include "sema/InsideClass.hpp"
 #include "sema/Intrinsics.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -15,6 +16,7 @@
 #include "ast/Expr.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <utility>
 
 namespace cppi::sema {
@@ -138,6 +140,9 @@ bool OverloadResolver::closer(const BExpr& arg, TypeRef a, TypeRef b) const {
     if (arg.braced != nullptr) {
         return false;
     }
+    if (types.is_pointer(a) && types.is_pointer(b) && types.info(a).target == types.info(b).target) {
+        return !types.info(a).target_const && types.info(b).target_const;  // an `int*` for `int*`, and not `const int*`
+    }
     const TypeRef to_a = value_type(a);
     const TypeRef to_b = value_type(b);
     if (!types.is_record(arg.type) || types.is_record(to_a) || types.is_record(to_b)) {
@@ -164,7 +169,7 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
     }
     const auto converts = [&](std::uint32_t id) {
         const FunctionInfo& fn = ctx_.functions[id];
-        if (fn.params.empty() || fn.access != ast::Access::Public) {
+        if (fn.params.empty() || fn.is_explicit || fn.access != ast::Access::Public) {
             return false;
         }
         const std::size_t optional = defaults(Callee{false, id});
@@ -186,8 +191,7 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
     // trial would leave the class templates it uses without their members (define_if_pending).
     const std::vector<const BExpr*> args{&arg};
     const auto instances = ctx_.templates->constructor_candidates(types.info(record).decl, args, arg.range);
-    return std::ranges::any_of(instances,
-                               [&](const Callee& c) { return !ctx_.functions[c.id].is_explicit && converts(c.id); });
+    return std::ranges::any_of(instances, [&](const Callee& c) { return converts(c.id); });
 }
 
 bool OverloadResolver::converts_to_record(const BExpr& arg, TypeRef record) const {
@@ -205,8 +209,9 @@ ConversionRank OverloadResolver::braced_rank(const ast::InitList& list, TypeRef 
         }
         target = ref.target;
     }
-    if (ctx_.initializers->initializer_list_element(target)) {
-        return ConversionRank::Exact;  // `v = {4, 5}` prefers operator=(initializer_list<T>)
+    if (const auto element = ctx_.initializers->initializer_list_element(target)) {
+        // `v = {4, 5}` prefers operator=(initializer_list<T>)
+        return ctx_.initializers->elements_convert(list, *element) ? ConversionRank::Exact : ConversionRank::None;
     }
     if (types.is_record(target)) {
         return ConversionRank::UserDefined;  // a constructor, or the aggregate's members
@@ -395,8 +400,12 @@ std::optional<Callee> OverloadResolver::choose(const std::string& name, const st
             }
             strictly = strictly || a.ranks[i] < b.ranks[i] || (tie && closer(*args[i], a.params[i], b.params[i]));
         }
-        // On equal conversions an ordinary function beats a template instance ([over.match.best]).
-        return strictly || (!from_template(a.callee) && from_template(b.callee));
+        if (strictly || !from_template(b.callee)) {
+            return strictly;
+        }
+        // On equal conversions an ordinary function beats a template instance, and the instance of a
+        // template that is for less, the one of another ([over.match.best]).
+        return !from_template(a.callee) || ctx_.templates->more_specialized(a.callee.id, b.callee.id);
     };
     for (const Viable& v : viable) {
         const bool best = std::all_of(viable.begin(), viable.end(),
@@ -420,7 +429,13 @@ std::optional<std::vector<BExprPtr>> OverloadResolver::prepare(const Callee& cal
                 return std::nullopt;
             }
             auto visible = ctx_.symbols.isolate(*info.params[i].default_home);
-            auto value = ctx_.expressions->bind(*info.params[i].default_value);
+            auto value = [&] {
+                std::optional<ClassAccess> access;  // `void wait(int time = kUsual);`, with a private kUsual
+                if (info.record) {
+                    access.emplace(ctx_, *info.record);
+                }
+                return ctx_.expressions->bind(*info.params[i].default_value);
+            }();
             ctx_.symbols.restore(std::move(visible));
             if (!value) {
                 return std::nullopt;

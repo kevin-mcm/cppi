@@ -46,6 +46,9 @@ public:
 
     /// The value of `expr`; inside a constexpr function, `frame` holds its variables.
     [[nodiscard]] std::optional<Value> eval(const BExpr& expr, Frame* frame = nullptr) const;
+    /// The value of the scalar at `address`, which binds a `const T&`. There is no memory here:
+    /// such a reference stands for the value, which cannot change through it.
+    [[nodiscard]] std::optional<Value> referred(const BExpr& address, Frame* frame) const;
     /// `lhs op rhs` computed in `kind` for a result of `type`; nullopt on
     /// overflow, division by zero or a bad shift (not a constant).
     [[nodiscard]] std::optional<Value> compute(BinOp op, ScalarKind kind, Value lhs, Value rhs, TypeRef type) const;
@@ -53,6 +56,10 @@ public:
     [[nodiscard]] static std::optional<Value> convert(Value v, Conv conv);
 
 private:
+    /// The value of the scalar that `lvalue` names.
+    [[nodiscard]] std::optional<Value> object(const BExpr& lvalue, Frame* frame) const;
+    /// The value that `call`, of a constexpr function, returns.
+    [[nodiscard]] std::optional<Value> called(const BCall& call, bool is_double, Frame* frame) const;
     /// Evaluates a binary expression.
     [[nodiscard]] std::optional<Value> binary(const BBinary& b, TypeRef type, Frame* frame) const;
     /// True if `value` is representable in the integer type `type`.

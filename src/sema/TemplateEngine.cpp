@@ -13,8 +13,10 @@
 #include "sema/OverloadResolver.hpp"
 #include "sema/PendingBodies.hpp"
 #include "sema/StatementBinder.hpp"
+#include "sema/TemplateMatcher.hpp"
 #include "sema/TypeResolver.hpp"
 #include "support/DiagnosticFactory.hpp"
+#include "support/Trial.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -37,32 +39,39 @@ std::vector<const BExpr*> pointers(const std::vector<BExprPtr>& args) {
 
 }  // namespace
 
-template <typename Body>
-auto TemplateEngine::in_template_scope(const TemplateInfo& t, const std::vector<TypeRef>& args, Body body) {
-    auto previous = ctx_.symbols.isolate(t.home);
-    ctx_.symbols.push(Scope::Kind::Block);
-    for (std::size_t i = 0; i < t.params.size() && i < args.size(); ++i) {
-        Symbol param;
-        if (ctx_.types.kind(args[i]) == TypeKind::TemplateValue) {
-            // A non-type parameter: `N` is a constant inside the template.
-            param.kind = SymbolKind::Constant;
-            param.type = ctx_.types.info(args[i]).target;
-            param.value = ctx_.types.template_value_of(args[i]);
-        } else {
-            param = ctx_.type_symbol(args[i]);
-        }
-        ctx_.symbols.current().add(t.params[i], param);
+// =============================================================================
+// Parameters and arguments
+// =============================================================================
+
+void TemplateEngine::set_parameters(TemplateInfo& t, const std::vector<ast::TemplateParam>& params) {
+    t.params.clear();
+    t.defaults.clear();
+    t.packs.clear();
+    for (const ast::TemplateParam& param : params) {
+        t.params.push_back(param.name);
+        t.defaults.push_back(param.default_type ? &*param.default_type : nullptr);
+        t.packs.push_back(param.is_pack);
     }
-    auto result = body();
-    ctx_.symbols.pop();
-    ctx_.symbols.restore(std::move(previous));
-    return result;
 }
 
-std::optional<TypeRef> TemplateEngine::template_arg(const TemplateInfo& t, std::size_t index,
-                                                    const ast::TypeDesc& desc) {
-    const bool value_param = index < t.value_types.size() && t.value_types[index] != nullptr;
-    if (!value_param) {
+const ast::FunctionDecl& TemplateEngine::function_decl(const TemplateInfo& t) {
+    return t.method != nullptr ? *t.method : std::get<ast::FunctionDef>(t.inner->node).decl;
+}
+
+Symbol TemplateEngine::argument_symbol(TypeRef arg) const {
+    if (ctx_.types.kind(arg) != TypeKind::TemplateValue) {
+        return ctx_.type_symbol(arg);
+    }
+    Symbol constant;  // a non-type parameter: `N` is a constant inside the template
+    constant.kind = SymbolKind::Constant;
+    constant.type = ctx_.types.info(arg).target;
+    constant.value = ctx_.types.template_value_of(arg);
+    return constant;
+}
+
+std::optional<TypeRef> TemplateEngine::template_arg(const TemplateInfo& t, std::size_t index, const ast::TypeDesc& desc,
+                                                    const std::vector<TypeRef>& previous) {
+    if (value_type(t, index) == nullptr) {
         if (desc.value) {
             ctx_.report(
                 DiagnosticFactory::unsupported_syntax(desc.spec.range, "a value for a type template parameter"));
@@ -72,48 +81,168 @@ std::optional<TypeRef> TemplateEngine::template_arg(const TemplateInfo& t, std::
         if (!resolved || resolved->is_auto) {
             return std::nullopt;
         }
-        return resolved->type;
+        return resolved->is_const ? ctx_.types.const_of(resolved->type) : resolved->type;
     }
     // A value: the expression, or a name the parser read as a type (`N`, a constant).
     std::optional<std::int64_t> value;
+    TypeRef type = TypeTable::kInt;
     if (const auto& expr = desc.value ? desc.value : desc.value_reading) {
-        if (auto bound = ctx_.expressions->bind(*expr)) {
+        if (const auto bound = ctx_.expressions->to_rvalue(ctx_.expressions->bind(*expr))) {
             value = ctx_.constants.integer(*bound);
+            type = bound->type;
         } else {
             return std::nullopt;
         }
     } else if (desc.spec.template_args.empty() && desc.declarator.parts.empty()) {
         // `N` (a non-type parameter or an enumerator) or `K` (a constexpr variable).
-        const Symbol* symbol = desc.spec.scope.empty() ? ctx_.symbols.lookup(desc.spec.name)
-                                                       : ctx_.symbols.lookup_qualified(desc.spec.scope, desc.spec.name);
+        const Symbol* symbol = ctx_.type_resolver->find(desc.spec, desc.spec.name, desc.spec.range);
         if (symbol != nullptr && symbol->kind == SymbolKind::Constant) {
             value = symbol->value;
         } else if (symbol != nullptr && symbol->kind == SymbolKind::Variable) {
             value = symbol->constant;
+        } else if (symbol != nullptr && symbol->kind == SymbolKind::Poisoned) {
+            return std::nullopt;
         } else {
             ctx_.report(DiagnosticFactory::unknown_identifier(desc.spec.range, desc.spec.name, std::nullopt));
             return std::nullopt;
         }
+        type = symbol->type;
     }
     if (!value) {
         ctx_.report(DiagnosticFactory::not_constant(desc.spec.range));
         return std::nullopt;
     }
-    const auto type = ctx_.type_resolver->resolve_spec(*t.value_types[index]);
-    if (!type) {
+    return typed_value(t, index, type, *value, previous);
+}
+
+std::optional<TypeRef> TemplateEngine::typed_value(const TemplateInfo& t, std::size_t index, TypeRef type,
+                                                   std::int64_t value, const std::vector<TypeRef>& previous) {
+    const ast::TypeSpec* const spec = value_type(t, index);
+    if (spec == nullptr) {
         return std::nullopt;
     }
-    return ctx_.types.template_value(type->type, *value);
+    if (spec->name != "auto") {  // it can name the parameters before it: `template <class T, T V>`
+        const auto declared = in_template_scope(t, previous, [&] { return ctx_.type_resolver->resolve_spec(*spec); });
+        if (!declared) {
+            return std::nullopt;
+        }
+        type = declared->type;
+    }
+    return ctx_.types.template_value(type, type == TypeTable::kBool ? static_cast<std::int64_t>(value != 0) : value);
+}
+
+std::optional<std::vector<TypeRef>> TemplateEngine::written_args(const TemplateInfo& t,
+                                                                 const std::vector<ast::TypeDesc>& descs,
+                                                                 std::vector<TypeRef> first) {
+    const auto pack = static_cast<std::size_t>(std::ranges::find(t.packs, true) - t.packs.begin());
+    std::vector<TypeRef> args = std::move(first);
+    for (const ast::TypeDesc& desc : descs) {
+        if (!desc.expands.empty()) {  // outside a template
+            ctx_.report(DiagnosticFactory::nothing_to_expand(desc.spec.range));
+            return std::nullopt;
+        }
+        const std::size_t index = std::min(args.size(), pack);
+        const std::vector previous(args.begin(), args.begin() + static_cast<std::ptrdiff_t>(index));
+        const auto arg = template_arg(t, index, desc, previous);
+        if (!arg) {
+            return std::nullopt;
+        }
+        args.push_back(*arg);
+    }
+    return args;
+}
+
+std::optional<std::vector<TypeRef>> TemplateEngine::explicit_args(const TemplateInfo& t,
+                                                                  const std::vector<ast::TypeDesc>& descs,
+                                                                  bool others) {
+    if (descs.empty()) {
+        return std::vector<TypeRef>{};
+    }
+    std::optional<detail::Trial> trial;
+    if (others) {  // `twice<3>()` is for the one that takes a number
+        trial.emplace(ctx_.sink);
+    }
+    return written_args(t, descs);
+}
+
+std::optional<std::vector<TypeRef>> TemplateEngine::complete_args(const TemplateInfo& t, std::vector<TypeRef> written,
+                                                                  SourceRange range) {
+    const auto pack = static_cast<std::size_t>(std::ranges::find(t.packs, true) - t.packs.begin());
+    if (pack < t.packs.size() && written.size() > pack) {
+        const auto first = written.begin() + static_cast<std::ptrdiff_t>(pack);
+        const TypeRef rest = ctx_.types.pack_of(std::vector(first, written.end()));
+        written.erase(first, written.end());
+        written.push_back(rest);
+    }
+    while (written.size() < t.params.size()) {
+        const auto fallback = default_arg(t, written, range);
+        if (!fallback) {
+            return std::nullopt;
+        }
+        written.push_back(*fallback);
+    }
+    return written.size() == t.params.size() ? std::optional(std::move(written)) : std::nullopt;
+}
+
+std::optional<std::vector<TypeRef>> TemplateEngine::collect(const TemplateInfo& t,
+                                                            const TemplateMatcher::Bindings& found) {
+    TypeTable& types = ctx_.types;
+    std::vector<TypeRef> args;
+    // A value has the type of its parameter, whatever the type of what said it: an array's size, another template.
+    const auto fit = [&](std::size_t index, TypeRef arg) -> std::optional<TypeRef> {
+        const bool is_value = types.kind(arg) == TypeKind::TemplateValue;
+        if (is_value != (value_type(t, index) != nullptr)) {
+            return std::nullopt;
+        }
+        return is_value ? typed_value(t, index, types.info(arg).target, types.template_value_of(arg), args)
+                        : std::optional(arg);
+    };
+    const auto argument = [&](std::size_t index) -> std::optional<TypeRef> {
+        const auto bound = found.find(t.params[index]);
+        if (bound == found.end()) {
+            const detail::Trial trial(ctx_.sink);  // a default without a meaning for these types: not a candidate
+            return default_arg(t, args, {});
+        }
+        if (!t.packs[index]) {
+            return fit(index, bound->second);
+        }
+        std::vector<TypeRef> elements;
+        for (const TypeRef element : types.pack_elements(bound->second)) {
+            const std::optional<TypeRef> fitted = fit(index, element);
+            if (!fitted.has_value()) {
+                return std::nullopt;
+            }
+            elements.push_back(*fitted);
+        }
+        return types.pack_of(elements);
+    };
+    for (std::size_t i = 0; i < t.params.size(); ++i) {
+        const std::optional<TypeRef> arg = argument(i);
+        if (!arg.has_value()) {
+            return std::nullopt;
+        }
+        args.push_back(*arg);
+    }
+    return args;
 }
 
 std::string TemplateEngine::display(const TemplateInfo& t, const std::vector<TypeRef>& args) const {
     // `operator< <P, int>`, not `operator<<P, int>`, which reads as operator<<.
     std::string out = t.name + (t.name.ends_with('<') ? " <" : "<");
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        out += (i > 0 ? ", " : "") + ctx_.types.name(args[i]);
+    bool first = true;
+    for (const TypeRef arg : args) {
+        const std::string name = ctx_.types.name(arg);
+        if (!name.empty()) {  // a pack without elements
+            out += (first ? "" : ", ") + name;
+            first = false;
+        }
     }
     return out + ">";
 }
+
+// =============================================================================
+// Declarations
+// =============================================================================
 
 std::optional<std::pair<std::uint32_t, std::vector<TypeRef>>> TemplateEngine::origin(TypeRef type) const {
     if (auto it = origins_.find(type); it != origins_.end()) {
@@ -122,30 +251,75 @@ std::optional<std::pair<std::uint32_t, std::vector<TypeRef>>> TemplateEngine::or
     return std::nullopt;
 }
 
-bool TemplateEngine::declare(const ast::TemplateDecl& decl, SourceRange range) {
-    TemplateInfo info;
-    for (const auto& p : decl.params) {
-        info.params.push_back(p.name);
-        info.defaults.push_back(p.default_type ? &*p.default_type : nullptr);
+bool TemplateEngine::check_packs(const TemplateInfo& t) {
+    if (!t.variadic() || t.library) {
+        return true;
     }
+    std::vector<TypeRef> one;  // an element in each: how many there are is not what it looks at
+    one.reserve(t.packs.size());
+    for (const bool pack : t.packs) {
+        one.push_back(pack ? ctx_.types.pack_of({TypeTable::kInt}) : TypeTable::kInt);
+    }
+    const bool ok =
+        t.method != nullptr ? expanded(t, one, *t.method) != nullptr : expanded(t, one, *t.inner) != nullptr;
+    if (ok) {
+        copies_.pop_back();
+    }
+    return ok;
+}
+
+bool TemplateEngine::declare(const ast::TemplateDecl& decl, SourceRange range, std::optional<std::uint32_t> member_of) {
+    TemplateInfo info;
+    info.member_of = member_of;
+    set_parameters(info, decl.params);
     info.inner = decl.inner.get();
+    const auto* const vars = std::get_if<ast::DeclStmt>(&decl.inner->node);
     if (const auto* fn = std::get_if<ast::FunctionDef>(&decl.inner->node)) {
+        if (fn->decl.is_guide) {
+            return declare_guide(*decl.inner, decl.params, range);
+        }
+        if (fn->decl.scope_class) {
+            return decl.params.empty() ? specialize_member(decl, *fn->decl.scope_class)
+                                       : define_outside(decl, *fn->decl.scope_class, fn->decl.declarator.name, range);
+        }
+        if (decl.params.empty()) {
+            return specialize_function(fn->decl, range);
+        }
         if (!fn->decl.scope.empty()) {
             return define_member(decl, fn->decl, range);
         }
         info.name = fn->decl.declarator.name;
     } else if (const auto* record = std::get_if<ast::RecordDef>(&decl.inner->node)) {
+        if (record->arguments) {
+            return specialize(ctx_.type_resolver->find(record->scope, nullptr, record->name, record->name_range), decl,
+                              *record->arguments, record->name, record->name_range);
+        }
         info.name = record->name;
         info.is_class = true;
+    } else if (const auto* alias = std::get_if<ast::AliasDecl>(&decl.inner->node)) {
+        info.name = alias->name;
+        info.alias = &alias->type;
     } else if (const auto* concept_def = std::get_if<ast::ConceptDef>(&decl.inner->node)) {
         info.name = concept_def->name;
         info.is_concept = true;
         info.concept_expr = concept_def->constraint.get();
+    } else if (vars != nullptr && vars->vars.size() == 1) {
+        const ast::Declarator& declarator = vars->vars.front().declarator;
+        if (declarator.scope_class) {
+            return decl.params.empty() ? specialize_member(decl, *declarator.scope_class)
+                                       : define_outside(decl, *declarator.scope_class, declarator.name, range);
+        }
+        if (declarator.arguments) {
+            return specialize(ctx_.type_resolver->find(declarator.scope, nullptr, declarator.name, declarator.range),
+                              decl, *declarator.arguments, declarator.name, declarator.range);
+        }
+        info.name = declarator.name;
+        info.variable = vars;
     } else {
         ctx_.report(DiagnosticFactory::feature_not_implemented(range, Feature::Templates));
         return false;
     }
-    info.home = ctx_.symbols.snapshot();
+    info.home = ctx_.symbols.lasting();
     info.library = ctx_.library_depth > 0;
     const auto* fn_def = std::get_if<ast::FunctionDef>(&decl.inner->node);
     if (!collect_constraints(info, decl.params, decl.requires_clause.get(),
@@ -153,17 +327,25 @@ bool TemplateEngine::declare(const ast::TemplateDecl& decl, SourceRange range) {
         return false;
     }
 
-    Scope& scope = ctx_.symbols.current();
+    // A friend is declared in a class, and belongs to the namespace.
+    Scope& current = ctx_.symbols.current();
+    Scope& scope = current.kind() == Scope::Kind::Class && !member_of ? ctx_.symbols.enclosing_namespace() : current;
     Symbol* existing = scope.find(info.name);
+    if (fn_def != nullptr) {
+        if (const auto known = find_function(existing, decl.signature)) {
+            return declare_again(*known, decl, range);
+        }
+        info.signature = decl.signature;
+    }
     if (existing != nullptr && existing->kind == SymbolKind::Template &&
-        (info.is_concept || templates_[existing->templates.front()].is_concept)) {
+        (!(info.is_class || is_function(info)) ||
+         !(templates_[existing->templates.front()].is_class || is_function(templates_[existing->templates.front()])))) {
         ctx_.report(DiagnosticFactory::redefinition(range, info.name));
         return false;
     }
     // A function template may share its name with ordinary functions
     // (`void f(int); template <class T> void f(T);`): both are candidates.
-    const bool joins_functions =
-        existing != nullptr && existing->kind == SymbolKind::Functions && !info.is_class && !info.is_concept;
+    const bool joins_functions = existing != nullptr && existing->kind == SymbolKind::Functions && is_function(info);
     if (existing != nullptr && existing->kind != SymbolKind::Template && !joins_functions) {
         if (existing->kind != SymbolKind::Poisoned) {
             ctx_.report(DiagnosticFactory::redefinition(range, info.name));
@@ -172,13 +354,20 @@ bool TemplateEngine::declare(const ast::TemplateDecl& decl, SourceRange range) {
     }
     if (existing != nullptr && info.is_class) {
         TemplateInfo& previous = templates_[existing->templates.front()];
-        const auto& prev_def = std::get<ast::RecordDef>(previous.inner->node);
-        if (!previous.is_class || prev_def.has_body) {
+        if (!previous.is_class || std::get<ast::RecordDef>(previous.inner->node).has_body) {
             ctx_.report(DiagnosticFactory::redefinition(range, info.name));
             return false;
         }
         previous.inner = info.inner;  // the definition after a forward declaration
-        return true;
+        return check_packs(previous);
+    }
+    if (!check_packs(info)) {
+        if (existing == nullptr) {
+            Symbol wrong;
+            wrong.kind = SymbolKind::Poisoned;
+            scope.add(info.name, wrong);
+        }
+        return false;
     }
     templates_.push_back(std::move(info));
     const auto id = static_cast<std::uint32_t>(templates_.size() - 1);
@@ -193,6 +382,125 @@ bool TemplateEngine::declare(const ast::TemplateDecl& decl, SourceRange range) {
     return true;
 }
 
+std::optional<std::uint32_t> TemplateEngine::find_function(const Symbol* symbol, const std::string& signature) const {
+    if (symbol == nullptr || signature.empty()) {
+        return std::nullopt;
+    }
+    const auto it = std::ranges::find(symbol->templates, signature,
+                                      [&](std::uint32_t id) -> const std::string& { return templates_[id].signature; });
+    return it == symbol->templates.end() ? std::nullopt : std::optional(*it);
+}
+
+bool TemplateEngine::declare_again(std::uint32_t id, const ast::TemplateDecl& decl, SourceRange range) {
+    TemplateInfo& t = templates_[id];
+    const ast::FunctionDecl& first = std::get<ast::FunctionDef>(t.inner->node).decl;
+    const ast::FunctionDecl& fn = std::get<ast::FunctionDef>(decl.inner->node).decl;
+    if (!fn.body || &fn == &first) {
+        return true;
+    }
+    if (first.body || t.definition != nullptr) {
+        ctx_.report(DiagnosticFactory::redefinition(range, t.name));
+        return false;
+    }
+    t.definition = &fn;
+    t.definition_home = ctx_.symbols.lasting();
+    for (const ast::TemplateParam& param : decl.params) {
+        t.definition_params.push_back(param.name);
+    }
+    const auto instances = t.functions;  // copy: binding may add more
+    for (const auto& [args, function] : instances) {
+        if (t.specialized.contains(args)) {
+            continue;  // that one has its own code
+        }
+        defer_instance(id, args, function, nullptr);
+        if (ctx_.called.contains(function)) {
+            ctx_.bodies->use(function, fn.declarator.range);
+        }
+    }
+    return true;
+}
+
+void TemplateEngine::befriend(std::uint32_t record, const ast::TemplateDecl& decl, SourceRange range) {
+    const auto* const fn = std::get_if<ast::FunctionDef>(&decl.inner->node);
+    const auto* const def = std::get_if<ast::RecordDef>(&decl.inner->node);
+    if (fn == nullptr && def == nullptr) {
+        ctx_.report(DiagnosticFactory::feature_not_implemented(range, Feature::Templates));
+        return;
+    }
+    const auto find = [&]() -> std::optional<std::uint32_t> {
+        if (fn != nullptr) {
+            return find_function(ctx_.symbols.enclosing_namespace().find(fn->decl.declarator.name), decl.signature);
+        }
+        const Symbol* const symbol = ctx_.symbols.lookup(def->name);
+        const bool names_class =
+            symbol != nullptr && symbol->kind == SymbolKind::Template && templates_[symbol->templates.front()].is_class;
+        if (names_class) {
+            return symbol->templates.front();
+        }
+        const auto from = symbol != nullptr && symbol->kind == SymbolKind::Type ? origin(symbol->type) : std::nullopt;
+        return from ? std::optional(from->first) : std::nullopt;  // the template of the class itself
+    };
+    auto id = find();
+    if (!id || fn != nullptr) {
+        if (!declare(decl, range)) {
+            return;
+        }
+        id = find();
+    }
+    if (!id) {
+        return;
+    }
+    TemplateInfo& t = templates_[*id];
+    t.friend_of.push_back(record);
+    for (const auto& [args, function] : t.functions) {
+        ctx_.functions[function].friend_of.push_back(record);
+    }
+    for (const auto& [args, type] : t.classes) {
+        ctx_.types.record(type).friend_of.push_back(record);
+    }
+}
+
+void TemplateEngine::befriend_instance(std::uint32_t record, const ast::TypeSpec& spec) {
+    auto named = named_instance(ctx_.type_resolver->find(spec, spec.name, spec.range), spec.template_args, spec.name,
+                                spec.range);
+    if (!named) {
+        return;
+    }
+    TemplateInfo& t = templates_[named->id];
+    auto args = complete_args(t, std::move(named->args), spec.range);
+    if (!args) {
+        ctx_.report(DiagnosticFactory::template_deduction(spec.range, spec.name));
+    } else if (const auto instance = t.classes.find(*args); instance != t.classes.end()) {
+        ctx_.types.record(instance->second).friend_of.push_back(record);
+    } else {
+        t.friend_instances.emplace_back(std::move(*args), record);
+    }
+}
+
+// =============================================================================
+// Instances
+// =============================================================================
+
+void TemplateEngine::defer_instance(std::uint32_t id, const std::vector<TypeRef>& args, std::uint32_t function,
+                                    const ast::FunctionDecl* decl) {
+    const TemplateInfo& t = templates_[id];
+    const std::string entry = "std::" + display(t, args);
+    if (t.definition == nullptr) {
+        defer_body(function, decl, PendingBody{id, args, std::nullopt, entry});
+        return;
+    }
+    const ast::FunctionDecl* const definition = expanded(t, args, *t.definition, t.definition_params);
+    if (definition == nullptr) {
+        return;
+    }
+    std::vector<ParamInfo>& params = ctx_.functions[function].params;
+    for (std::size_t i = 0; i < params.size() && i < definition->params.size(); ++i) {
+        params[i].name = definition->params[i].declarator.name;
+    }
+    defer_body(function, definition,
+               PendingBody{id, args, std::nullopt, entry, t.definition_params, t.definition_home});
+}
+
 std::optional<std::uint32_t> TemplateEngine::instantiate_function(std::uint32_t id, const std::vector<TypeRef>& args,
                                                                   SourceRange range) {
     TemplateInfo& t = templates_[id];
@@ -200,30 +508,31 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_function(std::uint32_t 
         return it->second;
     }
     const Nesting nesting(ctx_);
-    const auto& decl = std::get<ast::FunctionDef>(t.inner->node).decl;
-    const auto name = name_instance(t, args, range);
-    if (!name) {
+    const auto named = name_instance(t, args, range);
+    if (!named) {
+        return std::nullopt;
+    }
+    const std::string& name = *named;
+    const ast::FunctionDecl* const decl = expanded(t, args, function_decl(t));
+    if (decl == nullptr) {
         return std::nullopt;
     }
     std::optional<LibraryScope> library;
     if (t.library) {
-        library.emplace(ctx_, range, "std::" + *name);
+        library.emplace(ctx_, range, "std::" + name);
     }
-    const bool body_now = decl.body && DeclarationBinder::deduces_return(decl);
+    const bool has_body = decl->body || t.definition != nullptr;
     const std::size_t errors_before = ctx_.sink.dropped_errors();
     auto result = in_template_scope(t, args, [&] {
-        const auto function = ctx_.declarations->instantiate_function(decl, *name, [&](std::uint32_t fid) {
+        return ctx_.declarations->instantiate_function(*decl, name, [&](std::uint32_t fid) {
             t.functions[args] = fid;
             ctx_.functions[fid].template_id = id;  // an ordinary function beats it on a tie
             ctx_.functions[fid].instance = true;
+            ctx_.functions[fid].friend_of = t.friend_of;
         });
-        if (function && body_now) {
-            ctx_.declarations->define_body(*function, &decl);
-        }
-        return function;
     });
-    if (result && decl.body && !body_now) {
-        defer_body(*result, &decl, PendingBody{id, args, std::nullopt, "std::" + *name});
+    if (result && has_body) {
+        defer_instance(id, args, *result, decl);
     }
     forget_if_failed(t.functions, args, errors_before);
     return result;
@@ -235,47 +544,66 @@ std::optional<TypeRef> TemplateEngine::instantiate_class(std::uint32_t id, const
     if (auto it = t.classes.find(args); it != t.classes.end()) {
         return it->second;
     }
-    const auto& def = std::get<ast::RecordDef>(t.inner->node);
-    if (!def.has_body) {
+    const auto source = choose(id, args, range);
+    if (!source) {
+        return std::nullopt;
+    }
+    const TemplateInfo& from = templates_[source->id];
+    if (!std::get<ast::RecordDef>(from.inner->node).has_body) {
         ctx_.report(DiagnosticFactory::unknown_type(range, display(t, args), std::nullopt));
         return std::nullopt;
     }
     const Nesting nesting(ctx_, 5);
-    const auto name = name_instance(t, args, range);
-    if (!name) {
+    const auto named = name_instance(t, args, range);
+    if (!named) {
         return std::nullopt;
     }
+    const std::string& name = *named;
+    const auto* const copy = expanded(from, source->args, std::get<ast::RecordDef>(from.inner->node));
+    if (copy == nullptr) {
+        return std::nullopt;
+    }
+    const ast::RecordDef& def = *copy;
+    const bool written_out = from.pattern != nullptr && from.params.empty();  // `template <>`: an ordinary class
     std::optional<LibraryScope> library;
     if (t.library) {
-        library.emplace(ctx_, range, "std::" + *name);
+        library.emplace(ctx_, range, "std::" + name);
     }
     std::uint32_t depth = 0;
     for (const TypeRef arg : args) {
         depth = std::max(depth, ctx_.types.info(arg).depth);
     }
     const std::size_t errors_before = ctx_.sink.dropped_errors();
-    auto result = in_template_scope(t, args, [&]() -> std::optional<TypeRef> {
+    auto result = in_template_scope(from, source->args, [&]() -> std::optional<TypeRef> {
         RecordInfo info;
-        info.name = *name;
+        info.name = t.member_of ? ctx_.types.record_at(*t.member_of).name + "::" + name : name;
+        info.own_name = def.name;
         info.is_class = def.is_class;
         info.library = t.library;
         info.range = def.name_range;
+        info.statics = ctx_.symbols.new_class_scope();
+        info.enclosing = t.member_of;
+        info.friend_of = t.friend_of;
+        for (const auto& [instance, record] : t.friend_instances) {
+            if (instance == args) {
+                info.friend_of.push_back(record);
+            }
+        }
         const TypeRef type = ctx_.types.add_record(std::move(info), depth + 1);
         t.classes[args] = type;
         origins_[type] = {id, args};
         // The injected class name: inside the template, `Box` means this instance.
-        Symbol self;
-        self.kind = SymbolKind::Type;
-        self.type = type;
-        ctx_.symbols.current().add(def.name, self);
+        ctx_.symbols.current().add(def.name, ctx_.type_symbol(type));
         // Member bodies are bound on first use ([temp.inst]).
-        std::vector<std::pair<std::uint32_t, const ast::FunctionDecl*>> deferred;
-        auto* const outer = ctx_.declarations->deferred_bodies;
-        ctx_.declarations->deferred_bodies = &deferred;
-        ctx_.declarations->bind_record(def, def.name_range);
+        DeclarationBinder::Bodies deferred;
+        auto* const outer = std::exchange(ctx_.declarations->deferred_bodies, written_out ? nullptr : &deferred);
+        ctx_.declarations->bind_record(def);
         ctx_.declarations->deferred_bodies = outer;
         for (const auto& [function, member] : deferred) {
-            defer_body(function, member, PendingBody{id, args, type, "std::" + *name});
+            defer_body(function, member, PendingBody{source->id, source->args, type, "std::" + name});
+        }
+        for (const ast::TemplateDecl* const member : std::vector(from.outside)) {
+            define_in_instance(source->id, source->args, type, *member);
         }
         return type;
     });
@@ -302,6 +630,7 @@ std::optional<TypeRef> TemplateEngine::instantiate_library(std::string_view name
 
 void TemplateEngine::defer_body(std::uint32_t function, const ast::FunctionDecl* decl, PendingBody pending) {
     ctx_.functions[function].instance = true;
+    ctx_.functions[function].return_pending = DeclarationBinder::deduces_return(*decl);
     ctx_.bodies->defer(function, [this, function, decl, body = std::move(pending)](const PendingBodies::Site& site) {
         const TemplateInfo& t = templates_[body.template_id];
         std::optional<LibraryScope> library;
@@ -309,23 +638,29 @@ void TemplateEngine::defer_body(std::uint32_t function, const ast::FunctionDecl*
             library.emplace(ctx_, site.range, site.library_entry.empty() ? body.library_entry : site.library_entry,
                             site.user);
         }
-        in_template_scope(t, body.args, [&] {
-            if (body.type) {
-                // The injected class name, as when the class was instantiated.
-                ctx_.symbols.current().add(std::get<ast::RecordDef>(t.inner->node).name, ctx_.type_symbol(*body.type));
-            }
-            ctx_.declarations->define_body(function, decl);
-            return true;
-        });
+        in_template_scope(
+            t, body.args,
+            [&] {
+                if (body.type) {
+                    // The injected class name, as when the class was instantiated.
+                    ctx_.symbols.current().add(std::get<ast::RecordDef>(t.inner->node).name,
+                                               ctx_.type_symbol(*body.type));
+                }
+                ctx_.declarations->define_body(function, decl);
+                return true;
+            },
+            body.names, body.home);
     });
 }
 
 std::optional<std::string> TemplateEngine::name_instance(const TemplateInfo& t, const std::vector<TypeRef>& args,
                                                          SourceRange range) {
-    const bool deep =
-        std::ranges::any_of(args, [&](TypeRef arg) { return ctx_.types.info(arg).depth > kMaxTypeDepth; });
+    // A little more for the library: what it uses inside (a pointer to the element, its iterators) is not the
+    // player's doing, and the one that never stops is the player's template.
+    const std::uint32_t most = kMaxTypeDepth + (t.library ? 8 : 0);
+    const bool deep = std::ranges::any_of(args, [&](TypeRef arg) { return ctx_.types.info(arg).depth > most; });
     if (!deep && ctx_.nesting <= Nesting::kMax && ++instances_ <= kMaxInstances) {
-        std::string name = display(t, args);
+        std::string name = display(t, without_defaults(t, args));
         if (name.size() <= kMaxName && !ctx_.gave_up()) {
             return name;
         }
@@ -334,14 +669,26 @@ std::optional<std::string> TemplateEngine::name_instance(const TemplateInfo& t, 
     return std::nullopt;
 }
 
+std::vector<TypeRef> TemplateEngine::without_defaults(const TemplateInfo& t, std::vector<TypeRef> args) {
+    const detail::Trial trial(ctx_.sink);
+    while (!args.empty() && args.size() <= t.defaults.size() && t.defaults[args.size() - 1] != nullptr) {
+        const TypeRef last = args.back();
+        args.pop_back();
+        if (default_arg(t, args, {}) != std::optional(last)) {
+            args.push_back(last);
+            break;
+        }
+    }
+    return args;
+}
+
 void TemplateEngine::give_up(const TemplateInfo& t, SourceRange range) const {
     ctx_.give_up(range, ctx_.player_function(), t.library ? "std::" + t.name : t.name);
 }
 
 std::optional<TypeRef> TemplateEngine::instantiate_type(const ast::TypeSpec& spec) {
-    Symbol* symbol =
-        spec.scope.empty() ? ctx_.symbols.lookup(spec.name) : ctx_.symbols.lookup_qualified(spec.scope, spec.name);
-    return instantiate_named(symbol, spec.template_args, spec.name, spec.range);
+    return instantiate_named(ctx_.type_resolver->find(spec, spec.name, spec.range), spec.template_args, spec.name,
+                             spec.range);
 }
 
 std::optional<TypeRef> TemplateEngine::call_result(TypeRef callable, TypeRef argument, SourceRange range) {
@@ -374,14 +721,17 @@ std::optional<TypeRef> TemplateEngine::call_result(TypeRef callable, TypeRef arg
     if (!chosen) {
         return std::nullopt;
     }
+    ctx_.bodies->deduce(chosen->id, range);
     return ctx_.functions[chosen->id].return_type;
 }
 
-std::optional<TypeRef> TemplateEngine::instantiate_named(Symbol* symbol, const std::vector<ast::TypeDesc>& descs,
-                                                         const std::string& name, SourceRange range) {
+std::optional<TemplateEngine::Source> TemplateEngine::named_instance(Symbol* symbol,
+                                                                     const std::vector<ast::TypeDesc>& descs,
+                                                                     const std::string& name, SourceRange range) {
     ctx_.allow_library_name(symbol, range, name);
     std::optional<std::uint32_t> template_id;
-    if (symbol != nullptr && symbol->kind == SymbolKind::Template && templates_[symbol->templates.front()].is_class) {
+    if (symbol != nullptr && symbol->kind == SymbolKind::Template &&
+        (templates_[symbol->templates.front()].is_class || templates_[symbol->templates.front()].alias != nullptr)) {
         template_id = symbol->templates.front();
     } else if (symbol != nullptr && symbol->kind == SymbolKind::Type) {
         // Inside a class template, its name refers to the current instance:
@@ -396,146 +746,104 @@ std::optional<TypeRef> TemplateEngine::instantiate_named(Symbol* symbol, const s
         }
         return std::nullopt;
     }
-    std::uint32_t id = *template_id;
-    std::vector<TypeRef> args;
-    for (const auto& desc : descs) {
-        auto resolved = template_arg(templates_[id], args.size(), desc);
-        if (!resolved) {
-            return std::nullopt;
-        }
-        args.push_back(*resolved);
+    auto args = written_args(templates_[*template_id], descs);
+    return args ? std::optional(Source{*template_id, std::move(*args)}) : std::nullopt;
+}
+
+std::optional<TypeRef> TemplateEngine::instantiate_named(Symbol* symbol, const std::vector<ast::TypeDesc>& descs,
+                                                         const std::string& name, SourceRange range) {
+    auto named = named_instance(symbol, descs, name, range);
+    if (!named) {
+        return std::nullopt;
     }
+    auto& [id, args] = *named;
     // `__call_result<F, A>` names what calling an `F` with an `A` returns (the prelude has no decltype).
     if (is_library_template(id, "__call_result") && args.size() == 2) {
-        return call_result(args[0], args[1], range);
+        return call_result(ctx_.types.plain(args[0]), ctx_.types.plain(args[1]), range);
+    }
+    if (is_library_template(id, "__underlying") && args.size() == 1) {
+        return ctx_.types.value_type(ctx_.types.plain(args.front()));
     }
     // `__common<A, B>` names the type of `A() + B()`, two numbers.
     if (is_library_template(id, "__common") && args.size() == 2) {
-        return ctx_.conversions.common_arithmetic(args[0], args[1]);
+        return ctx_.conversions.common_arithmetic(ctx_.types.plain(args[0]), ctx_.types.plain(args[1]));
     }
     // `std::function<int(int)>` is the prelude's __function<int, int>: the
-    // function type's result and parameters (up to three) as arguments.
+    // function type's result and parameters as arguments.
     if (is_library_template(id, "function") && args.size() == 1 && ctx_.types.is_function(args.front())) {
         const auto signature = ctx_.types.signature(args.front());  // copy: instantiating adds types
         const Symbol* inner = ctx_.symbols.lookup_qualified({"std"}, "__function");
-        if (inner == nullptr || inner->kind != SymbolKind::Template || signature.second.size() > 3) {
-            ctx_.report(DiagnosticFactory::unsupported_syntax(range, "std::function with more than three parameters"));
+        if (inner == nullptr || inner->kind != SymbolKind::Template) {
             return std::nullopt;
         }
         id = inner->templates.front();
         args = {signature.first};
         args.insert(args.end(), signature.second.begin(), signature.second.end());
     }
-    while (args.size() < templates_[id].params.size()) {
-        auto fallback = default_arg(templates_[id], args);
-        if (!fallback) {
-            break;
+    const std::size_t errors = ctx_.sink.errors();
+    const auto all = complete_args(templates_[id], std::move(args), range);
+    if (!all) {
+        if (ctx_.sink.errors() == errors) {  // otherwise, a default argument has said what is wrong
+            ctx_.report(DiagnosticFactory::template_deduction(range, name));
         }
-        args.push_back(*fallback);
-    }
-    if (args.size() != templates_[id].params.size()) {
-        ctx_.report(DiagnosticFactory::template_deduction(range, name));
         return std::nullopt;
     }
-    if (auto why = unsatisfied(templates_[id], args, range)) {
+    if (auto why = unsatisfied(templates_[id], *all, range)) {
         ctx_.report(DiagnosticFactory::constraints_not_satisfied(range, name, why));
         return std::nullopt;
     }
-    return instantiate_class(id, args, range);
+    return templates_[id].alias != nullptr ? instantiate_alias(id, *all, range) : instantiate_class(id, *all, range);
 }
 
-bool TemplateEngine::unify(const TemplateInfo& t, const ast::TypeSpec& spec, TypeRef actual, Bindings& bindings) const {
-    const bool is_param = spec.scope.empty() && spec.template_args.empty() &&
-                          std::find(t.params.begin(), t.params.end(), spec.name) != t.params.end();
-    if (is_param) {
-        auto [it, inserted] = bindings.emplace(spec.name, actual);
-        return inserted || it->second == actual;
+std::optional<TypeRef> TemplateEngine::instantiate_alias(std::uint32_t id, const std::vector<TypeRef>& args,
+                                                         SourceRange range) {
+    TemplateInfo& t = templates_[id];
+    if (const auto it = t.classes.find(args); it != t.classes.end()) {
+        return it->second;
     }
-    if (spec.template_args.empty()) {
-        return true;  // not dependent
+    const Nesting nesting(ctx_);
+    std::optional<LibraryScope> library;
+    if (t.library) {
+        library.emplace(ctx_, range);
     }
-    auto from = origin(actual);
-    if (!from) {
-        return false;
+    const ast::TypeDesc* const alias = expanded(t, args, *t.alias);
+    if (alias == nullptr) {
+        return std::nullopt;
     }
-    // The name means what it meant where the template was declared (`variant` inside namespace std).
-    const auto find = [&]() -> const Symbol* {
-        return spec.scope.empty() ? ctx_.symbols.lookup(spec.name)
-                                  : ctx_.symbols.lookup_qualified(spec.scope, spec.name);
-    };
-    auto visible = ctx_.symbols.isolate(t.home);
-    const Symbol* symbol = t.home.empty() ? nullptr : find();
-    ctx_.symbols.restore(std::move(visible));
-    if (symbol == nullptr) {
-        symbol = find();
+    const auto named = in_template_scope(t, args, [&] { return ctx_.type_resolver->resolve(*alias); });
+    if (!named || named->is_auto) {
+        return std::nullopt;
     }
-    if (symbol == nullptr) {
-        return false;
-    }
-    // Inside a class template its name is the class being made, and `Span<R>` names the template again.
-    const auto itself = symbol->kind == SymbolKind::Type ? origin(symbol->type) : std::nullopt;
-    const bool same = symbol->kind == SymbolKind::Template ? symbol->templates.front() == from->first
-                                                           : itself && itself->first == from->first;
-    if (!same) {
-        return false;
-    }
-    for (std::size_t i = 0; i < spec.template_args.size() && i < from->second.size(); ++i) {
-        if (!spec.template_args[i].declarator.parts.empty()) {
-            continue;
-        }
-        if (!unify(t, spec.template_args[i].spec, from->second[i], bindings)) {
-            return false;
-        }
-    }
-    return true;
+    const TypeRef type = named->is_const ? ctx_.types.const_of(named->type) : named->type;
+    t.classes[args] = type;
+    return type;
 }
 
-bool TemplateEngine::deduce(const TemplateInfo& t, const ast::TypeSpec& spec, const ast::Declarator& declarator,
-                            const BExpr& arg, Bindings& bindings) const {
-    const TypeTable& types = ctx_.types;
-    TypeRef actual = arg.type;
-    const auto& parts = declarator.parts;
-    if (parts.empty()) {
-        if (types.is_array(actual)) {
-            actual = ctx_.types.pointer_to(types.info(actual).target, arg.is_const);
-        }
-    } else if (parts.size() == 1 && parts[0].kind == ast::DeclaratorKind::Reference) {
-        // T& and const T&: the argument's own type.
-    } else if (parts.size() == 1 && parts[0].kind == ast::DeclaratorKind::RvalueReference) {
-        // T&&, with the template's own T, also takes an lvalue: T is then a reference
-        // to it, and T& && is T& ([temp.deduct.call]).
-        const bool forwards = !t.is_class && !spec.is_const && spec.scope.empty() && spec.template_args.empty();
-        if (arg.lvalue && !arg.expiring) {
-            if (!forwards) {
-                return false;
-            }
-            actual = ctx_.types.reference_to(actual, arg.is_const);
-        }
-    } else if (parts.size() == 1 &&
-               (parts[0].kind == ast::DeclaratorKind::Pointer || parts[0].kind == ast::DeclaratorKind::Array)) {
-        if (types.is_pointer(actual) || types.is_array(actual)) {
-            actual = types.info(actual).target;
-        } else {
-            return false;
-        }
-    } else {
-        return true;  // too complex to deduce from: overload resolution will check it
-    }
-    return unify(t, spec, actual, bindings);
-}
+// =============================================================================
+// Deduction
+// =============================================================================
 
-std::optional<TypeRef> TemplateEngine::default_arg(const TemplateInfo& t, const std::vector<TypeRef>& previous) {
+std::optional<TypeRef> TemplateEngine::default_arg(const TemplateInfo& t, const std::vector<TypeRef>& previous,
+                                                   SourceRange range) {
     const std::size_t i = previous.size();
+    if (i < t.packs.size() && t.packs[i]) {
+        return ctx_.types.pack_of({});
+    }
     if (i >= t.defaults.size() || t.defaults[i] == nullptr) {
         return std::nullopt;
     }
+    std::optional<LibraryScope> library;
+    if (t.library) {
+        library.emplace(ctx_, range, "std::" + t.name);
+    }
     // Resolved where the template was declared, after the parameters before it.
-    const ast::TypeDesc& desc = *t.defaults[i];
-    return in_template_scope(t, previous, [&] { return template_arg(t, i, desc); });
+    const ast::TypeDesc* const desc = expanded(t, previous, *t.defaults[i]);
+    return desc == nullptr ? std::nullopt
+                           : in_template_scope(t, previous, [&] { return template_arg(t, i, *desc, previous); });
 }
 
 bool TemplateEngine::lacks_arguments(const ast::TypeSpec& spec) {
-    if (!spec.template_args.empty() || spec.name.empty()) {
+    if (!spec.template_args.empty() || spec.empty_args || spec.name.empty() || spec.scope_class) {
         return false;
     }
     const Symbol* symbol =
@@ -554,14 +862,19 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
     const TemplateInfo& t = templates_[id];
     const auto& def = std::get<ast::RecordDef>(t.inner->node);
     // `std::pair b = a;` copies `a`.
-    if (args.size() == 1) {
+    if (args.size() == 1 && args.front()->braced == nullptr) {
         if (const auto from = origin(args.front()->type); from && from->first == id) {
             return args.front()->type;
         }
     }
-    // Only the types count: an array becomes a pointer, as when it is passed by value.
+    // Only the types count. For the constructors, an array is first a pointer, as when it is passed by value.
     std::vector<BExpr> operands(args.size());
+    std::vector<BExpr> whole(args.size());
     for (std::size_t i = 0; i < args.size(); ++i) {
+        whole[i].type = args[i]->type;
+        whole[i].lvalue = args[i]->lvalue;
+        whole[i].expiring = args[i]->expiring;
+        whole[i].is_const = args[i]->is_const;
         const bool array = ctx_.types.is_array(args[i]->type);
         operands[i].type =
             array ? ctx_.types.pointer_to(ctx_.types.info(args[i]->type).target, args[i]->is_const) : args[i]->type;
@@ -569,16 +882,25 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
         operands[i].expiring = args[i]->expiring;
         operands[i].is_const = args[i]->is_const && !array;
     }
+    const auto pointers = [](const std::vector<BExpr>& all) {
+        std::vector<const BExpr*> out;
+        out.reserve(all.size());
+        for (const BExpr& operand : all) {
+            out.push_back(&operand);
+        }
+        return out;
+    };
     const bool alike = !operands.empty() && std::ranges::all_of(operands, [&](const BExpr& operand) {
         return operand.type == operands.front().type;
     });
     const auto instance = [&](const std::vector<const BExpr*>& given,
                               bool takes_list) -> std::optional<std::vector<TypeRef>> {
         for (const ast::FunctionDecl& method : def.methods) {
+            const auto named = std::min(given.size(), method.params.size());
             const bool enough =
-                given.size() <= method.params.size() &&
-                std::all_of(method.params.begin() + static_cast<std::ptrdiff_t>(given.size()), method.params.end(),
-                            [](const ast::Param& p) { return p.default_value != nullptr; });
+                (given.size() == named || std::ranges::any_of(method.params, &ast::Param::is_pack)) &&
+                std::all_of(method.params.begin() + static_cast<std::ptrdiff_t>(named), method.params.end(),
+                            [](const ast::Param& p) { return p.default_value != nullptr || p.is_pack; });
             if (method.declarator.name != def.name || !enough ||
                 (takes_list && method.params.front().type.name != "initializer_list")) {
                 continue;
@@ -604,13 +926,28 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
                 return std::vector{operands.front().type, ctx_.types.template_value(TypeTable::kInt, count)};
             }
         }
-        std::vector<const BExpr*> given;
-        given.reserve(operands.size());
-        for (const BExpr& operand : operands) {
-            given.push_back(&operand);
+        const std::vector<const BExpr*> given = pointers(operands);
+        if (auto found = instance(given, false)) {
+            return found;
         }
-        return instance(given, false);
+        if (auto found = instance(pointers(whole), false)) {  // `Few(T (&all)[N])`
+            return found;
+        }
+        // An aggregate (C++20): its bases and members, in order.
+        const bool aggregate = ctx_.options.standard >= Standard::Cpp20 && def.method_templates.empty() &&
+                               std::ranges::none_of(def.methods, &ast::FunctionDecl::is_constructor);
+        if (!aggregate) {
+            return std::nullopt;
+        }
+        ast::FunctionDecl maker;
+        maker.params = aggregate_members(def);
+        return deduce_all(t, maker, {}, given);
     };
+    if (!t.guides.empty()) {
+        if (const auto type = guided(id, pointers(whole))) {
+            return type;
+        }
+    }
     const auto found = arguments();
     if (!found) {
         ctx_.report(DiagnosticFactory::template_deduction(spec.range, t.name));
@@ -622,47 +959,96 @@ std::optional<TypeRef> TemplateEngine::deduce_class(const ast::TypeSpec& spec, c
 std::optional<std::vector<TypeRef>> TemplateEngine::deduce_all(const TemplateInfo& t, const ast::FunctionDecl& decl,
                                                                const std::vector<TypeRef>& explicit_args,
                                                                const std::vector<const BExpr*>& args) {
-    if (explicit_args.size() > t.params.size() || args.size() > decl.params.size()) {
+    TemplateMatcher matcher(ctx_, t);
+    if (!matcher.give(explicit_args) || !matcher.call(decl.params, args)) {
         return std::nullopt;
     }
-    Bindings bindings;
-    for (std::size_t i = 0; i < explicit_args.size(); ++i) {
-        bindings[t.params[i]] = explicit_args[i];
+    return collect(t, matcher.bindings());
+}
+
+// =============================================================================
+// Members defined outside their class
+// =============================================================================
+
+bool TemplateEngine::define_outside(const ast::TemplateDecl& decl, const ast::TypeSpec& owner,
+                                    const std::string& member, SourceRange range) {
+    const Symbol* const symbol = ctx_.type_resolver->find(owner, owner.name, owner.range);
+    const bool of_class =
+        symbol != nullptr && symbol->kind == SymbolKind::Template && templates_[symbol->templates.front()].is_class;
+    const auto owned = of_class ? owner_template(symbol->templates.front(), decl, owner) : std::nullopt;
+    if (!owned) {
+        if (symbol == nullptr || symbol->kind != SymbolKind::Poisoned) {
+            ctx_.report(DiagnosticFactory::unknown_type(owner.range, owner.name, std::nullopt));
+        }
+        return false;
     }
-    std::size_t next_auto = 0;
-    for (std::size_t i = 0; i < args.size(); ++i) {
-        const ast::TypeSpec& spec = decl.params[i].type;
-        if (t.generic_lambda && spec.name == "auto") {
-            ast::TypeSpec named;  // `auto x` deduces auto#k like `T x` deduces T
-            named.name = "auto#" + std::to_string(next_auto++);
-            if (!deduce(t, named, decl.params[i].declarator, *args[i], bindings)) {
+    const std::uint32_t id = *owned;
+    TemplateInfo& t = templates_[id];
+    const auto& def = std::get<ast::RecordDef>(t.inner->node);
+    const auto* const fn = std::get_if<ast::FunctionDef>(&decl.inner->node);
+    const bool inner_class = fn != nullptr && fn->decl.scope.size() > 1;  // `List<T>::Node::show`
+    const bool declared =
+        fn != nullptr ? std::ranges::any_of(def.methods, [&](const auto& m) { return m.declarator.name == member; })
+                      : std::ranges::any_of(def.fields, [&](const ast::FieldDecl& field) {
+                            return std::ranges::any_of(field.vars,
+                                                       [&](const auto& var) { return var.declarator.name == member; });
+                        });
+    if (!declared && !inner_class) {
+        ctx_.report(DiagnosticFactory::no_member(range, t.name, member, std::nullopt));
+        return false;
+    }
+    t.outside.push_back(&decl);
+    const auto instances = templates_[t.pattern != nullptr ? t.primary : id].classes;  // copy: binding may add more
+    for (const auto& [args, type] : instances) {
+        const auto source = choose(t.pattern != nullptr ? t.primary : id, args, range);
+        if (source && source->id == id) {
+            define_in_instance(id, source->args, type, decl);
+        }
+    }
+    return true;
+}
+
+void TemplateEngine::define_in_instance(std::uint32_t id, const std::vector<TypeRef>& args, TypeRef type,
+                                        const ast::TemplateDecl& decl) {
+    const TemplateInfo& t = templates_[id];
+    std::vector<std::string> names;  // `template <class U> U Box<U>::get()`: as the definition calls them
+    names.reserve(decl.params.size());
+    for (const ast::TemplateParam& param : decl.params) {
+        names.push_back(param.name);
+    }
+    const ast::Stmt* const inner = expanded(t, args, *decl.inner, names);
+    if (inner == nullptr) {
+        return;
+    }
+    const auto* const fn = std::get_if<ast::FunctionDef>(&inner->node);
+    const auto function = in_template_scope(
+        t, args,
+        [&]() -> std::optional<std::uint32_t> {
+            ctx_.symbols.current().add(t.name, ctx_.type_symbol(type));
+            const std::uint32_t record = ctx_.types.info(type).decl;
+            if (fn == nullptr) {
+                const auto& variable = std::get<ast::DeclStmt>(inner->node);
+                ctx_.declarations->define_template_static(record, variable.type, variable.vars.front());
                 return std::nullopt;
             }
-            continue;
-        }
-        const auto explicit_end = t.params.begin() + static_cast<std::ptrdiff_t>(explicit_args.size());
-        if (spec.scope.empty() && spec.template_args.empty() &&
-            std::find(t.params.begin(), explicit_end, spec.name) != explicit_end) {
-            continue;  // given explicitly: the argument just converts
-        }
-        if (!deduce(t, spec, decl.params[i].declarator, *args[i], bindings)) {
-            return std::nullopt;
-        }
+            const auto owner = fn->decl.scope.size() == 1
+                                   ? std::optional(record)
+                                   : ctx_.type_resolver->find_class(fn->decl.scope, fn->decl.scope_class.get(),
+                                                                    fn->decl.declarator.range);
+            const auto known = owner ? ctx_.declarations->find_declared(*owner, fn->decl, false) : std::nullopt;
+            const bool specialized = known && !ctx_.functions[*known].instance && ctx_.functions[*known].defined;
+            return known && !specialized ? ctx_.declarations->find_declared(*owner, fn->decl) : std::nullopt;
+        },
+        names);
+    const bool has_body = function && (fn->decl.body || (fn->decl.is_defaulted &&  // or the compiler writes it now
+                                                         !ctx_.declarations->define_default(*function)));
+    if (!has_body) {
+        return;
     }
-    std::vector<TypeRef> type_args;
-    for (const auto& p : t.params) {
-        auto it = bindings.find(p);
-        if (it != bindings.end()) {
-            type_args.push_back(it->second);
-            continue;
-        }
-        auto fallback = default_arg(t, type_args);
-        if (!fallback) {
-            return std::nullopt;
-        }
-        type_args.push_back(*fallback);
+    defer_body(*function, &fn->decl, PendingBody{id, args, type, {}, std::move(names)});
+    if (ctx_.functions[*function].is_virtual || ctx_.called.contains(*function)) {
+        ctx_.bodies->use(*function, fn->decl.declarator.range);
     }
-    return type_args;
 }
 
 bool TemplateEngine::define_member(const ast::TemplateDecl& decl, const ast::FunctionDecl& fn, SourceRange range) {
@@ -681,13 +1067,8 @@ bool TemplateEngine::define_member(const ast::TemplateDecl& decl, const ast::Fun
             if (t.method->body == nullptr && t.params.size() == decl.params.size() &&
                 t.method->params.size() == fn.params.size() && t.functions.empty()) {
                 t.method = &fn;
-                t.params.clear();
-                t.defaults.clear();
-                for (const auto& p : decl.params) {
-                    t.params.push_back(p.name);
-                    t.defaults.push_back(p.default_type ? &*p.default_type : nullptr);
-                }
-                return true;
+                set_parameters(t, decl.params);
+                return check_packs(t);
             }
         }
     }
@@ -699,21 +1080,28 @@ void TemplateEngine::declare_generic_lambda(std::uint32_t record, const ast::Fun
                                             std::vector<Scope*> home, bool is_const, bool deduce_return) {
     TemplateInfo info;
     info.name = "operator()";
+    set_parameters(info, decl.template_params);  // `[]<class T>(T a, auto b)`: T first
+    if (!collect_constraints(info, decl.template_params, nullptr, decl.requires_clause.get(), decl.declarator.range)) {
+        return;
+    }
+    info.lambda_autos = autos;
     for (std::size_t i = 0; i < autos; ++i) {
         info.params.push_back("auto#" + std::to_string(i));
         info.defaults.push_back(nullptr);
+        info.packs.push_back(false);
     }
     info.method = &decl;
     info.record = record;
     info.home = std::move(home);
     info.library = ctx_.library_depth > 0;
     info.generic_lambda = true;
-    std::size_t next_auto = 0;
+    std::size_t next_auto = decl.template_params.size();
     for (const auto& p : decl.params) {
         if (p.type.name != "auto") {
             continue;
         }
-        if (p.type.auto_constraint) {  // `[](std::integral auto x)`
+        info.packs[next_auto] = p.is_pack;  // `auto... xs`
+        if (p.type.auto_constraint) {       // `[](std::integral auto x)`
             if (!find_concept(p.type.auto_constraint->scope, p.type.auto_constraint->name)) {
                 ctx_.report(DiagnosticFactory::unknown_type(p.range, p.type.auto_constraint->name, std::nullopt));
                 return;
@@ -724,6 +1112,9 @@ void TemplateEngine::declare_generic_lambda(std::uint32_t record, const ast::Fun
     }
     info.lambda_const = is_const;
     info.lambda_deduce = deduce_return;
+    if (!check_packs(info)) {
+        return;
+    }
     templates_.push_back(std::move(info));
     const auto id = static_cast<std::uint32_t>(templates_.size() - 1);
     ctx_.types.record_at(record).method_templates["operator()"].push_back(id);
@@ -732,10 +1123,7 @@ void TemplateEngine::declare_generic_lambda(std::uint32_t record, const ast::Fun
 void TemplateEngine::declare_member(std::uint32_t record, const ast::MethodTemplate& method) {
     TemplateInfo info;
     info.name = method.decl.declarator.name;
-    for (const auto& p : method.params) {
-        info.params.push_back(p.name);
-        info.defaults.push_back(p.default_type ? &*p.default_type : nullptr);
-    }
+    set_parameters(info, method.params);
     info.method = &method.decl;
     info.record = record;
     if (!collect_constraints(info, method.params, method.requires_clause.get(), method.decl.requires_clause.get(),
@@ -744,6 +1132,9 @@ void TemplateEngine::declare_member(std::uint32_t record, const ast::MethodTempl
     }
     info.home = ctx_.symbols.lasting();
     info.library = ctx_.library_depth > 0;
+    if (!check_packs(info)) {
+        return;
+    }
     templates_.push_back(std::move(info));
     const auto id = static_cast<std::uint32_t>(templates_.size() - 1);
     // Constructor templates share one key, whatever the class (instances are named after it).
@@ -774,12 +1165,13 @@ std::vector<Callee> TemplateEngine::constructor_candidates(std::uint32_t record,
     }
     const std::vector<std::uint32_t> candidates = it->second;  // copy: instantiating may add templates
     for (const std::uint32_t id : candidates) {
-        auto type_args = deduce_all(templates_[id], *templates_[id].method, {}, args);
+        const ast::FunctionDecl& decl = *templates_[id].method;
+        auto type_args = deduce_all(templates_[id], decl, {}, args);
         if (!type_args || unsatisfied(templates_[id], *type_args, range)) {
             continue;
         }
-        if (auto fid = instantiate_method(id, *type_args, range)) {
-            ctx_.functions[*fid].template_id = id;  // an ordinary constructor beats it on a tie
+        const bool others = candidates.size() + info.constructors.size() > 1;
+        if (auto fid = as_candidate(others, [&] { return instantiate_method(id, *type_args, range); })) {
             out.push_back(Callee{false, *fid});
         }
     }
@@ -814,20 +1206,32 @@ bool TemplateEngine::has_member_template(std::uint32_t record, std::string_view 
     return member_templates(record, name) != nullptr;
 }
 
+/// One that cannot be declared for the arguments, `auto f(const C& c) -> decltype(c.size())`, is not a
+/// candidate ([temp.deduct]): without an error if there are others, as the one of the only one says more.
+template <class F>
+std::optional<std::uint32_t> TemplateEngine::as_candidate(bool others, F instantiate) {
+    if (!others) {
+        return instantiate();
+    }
+    const detail::Trial trial(ctx_.sink);
+    return instantiate();
+}
+
 std::vector<Callee> TemplateEngine::function_candidates(const Symbol& symbol, const std::vector<const BExpr*>& args,
                                                         SourceRange range) {
     std::vector<Callee> out;
     const std::vector<std::uint32_t> ids = symbol.templates;  // copy: instantiating may add templates
     for (const std::uint32_t id : ids) {
-        if (templates_[id].is_class || templates_[id].is_concept) {
+        if (!is_function(templates_[id])) {
             continue;
         }
-        const auto& decl = std::get<ast::FunctionDef>(templates_[id].inner->node).decl;
+        const ast::FunctionDecl& decl = function_decl(templates_[id]);
         auto type_args = deduce_all(templates_[id], decl, {}, args);
         if (!type_args || unsatisfied(templates_[id], *type_args, range)) {
             continue;
         }
-        if (auto fid = instantiate_function(id, *type_args, range)) {
+        const bool others = ids.size() + symbol.functions.size() > 1;
+        if (auto fid = as_candidate(others, [&] { return instantiate_function(id, *type_args, range); })) {
             out.push_back(Callee{false, *fid});
         }
     }
@@ -835,8 +1239,7 @@ std::vector<Callee> TemplateEngine::function_candidates(const Symbol& symbol, co
 }
 
 bool TemplateEngine::function_templates_only(const Symbol& symbol) const {
-    return std::none_of(symbol.templates.begin(), symbol.templates.end(),
-                        [&](std::uint32_t id) { return templates_[id].is_class || templates_[id].is_concept; });
+    return std::ranges::all_of(symbol.templates, [&](std::uint32_t id) { return is_function(templates_[id]); });
 }
 
 std::vector<Callee> TemplateEngine::member_candidates(std::uint32_t record, const std::string& name,
@@ -853,21 +1256,16 @@ std::vector<Callee> TemplateEngine::member_candidates(std::uint32_t record, cons
     if (ids == nullptr) {
         return out;
     }
-    std::vector<TypeRef> explicit_args;
-    for (const auto& desc : explicit_descs) {
-        auto resolved = ctx_.type_resolver->resolve(desc);
-        if (!resolved || resolved->is_auto) {
-            return out;
-        }
-        explicit_args.push_back(resolved->type);
-    }
     const std::vector<std::uint32_t> candidates = *ids;  // copy: instantiating may add templates
+    const bool others = candidates.size() > 1 || ctx_.types.record_at(record).methods.contains(name);
     for (const std::uint32_t id : candidates) {
-        auto type_args = deduce_all(templates_[id], *templates_[id].method, explicit_args, args);
+        const ast::FunctionDecl& decl = *templates_[id].method;
+        const auto written = explicit_args(templates_[id], explicit_descs, candidates.size() > 1);
+        auto type_args = written ? deduce_all(templates_[id], decl, *written, args) : std::nullopt;
         if (!type_args || unsatisfied(templates_[id], *type_args, range)) {
             continue;
         }
-        if (auto fid = instantiate_method(id, *type_args, range)) {
+        if (auto fid = as_candidate(others, [&] { return instantiate_method(id, *type_args, range); })) {
             out.push_back(Callee{false, *fid});
         }
     }
@@ -881,7 +1279,8 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_method(std::uint32_t id
         return it->second;
     }
     const Nesting nesting(ctx_);
-    if (!name_instance(t, args, range)) {
+    const ast::FunctionDecl* const method = name_instance(t, args, range) ? expanded(t, args, *t.method) : nullptr;
+    if (method == nullptr) {
         return std::nullopt;
     }
     std::optional<LibraryScope> library;
@@ -889,35 +1288,44 @@ std::optional<std::uint32_t> TemplateEngine::instantiate_method(std::uint32_t id
         library.emplace(ctx_, range);
     }
     const std::uint32_t record = t.record.value_or(0);
-    DeclarationBinder::GenericLambda lambda{&args, t.lambda_const, t.lambda_deduce};
+    std::vector<TypeRef> autos;
+    for (std::size_t i = args.size() - t.lambda_autos; i < args.size(); ++i) {
+        const auto elements = ctx_.types.is_pack(args[i]) ? ctx_.types.pack_elements(args[i]) : std::vector{args[i]};
+        autos.insert(autos.end(), elements.begin(), elements.end());
+    }
+    DeclarationBinder::GenericLambda lambda{&autos, t.lambda_const, t.lambda_deduce};
     const std::size_t errors_before = ctx_.sink.dropped_errors();
-    const bool body_now = t.method->body && !t.generic_lambda && DeclarationBinder::deduces_return(*t.method);
     auto result = in_template_scope(t, args, [&] {
-        const auto function = ctx_.declarations->instantiate_method(
-            record, *t.method,
+        return ctx_.declarations->instantiate_method(
+            record, *method,
             t.generic_lambda ? ctx_.types.record_at(record).name
                              : ctx_.types.record_at(record).name + "::" + display(t, args),
             [&](std::uint32_t fid) {
                 t.functions[args] = fid;
                 ctx_.functions[fid].instance = true;
+                ctx_.functions[fid].template_id = id;  // an ordinary function beats it on a tie
             },
             t.generic_lambda ? &lambda : nullptr);
-        if (function && body_now) {
-            ctx_.declarations->define_body(*function, t.method);
-        }
-        return function;
     });
-    if (result && t.method->body && !t.generic_lambda && !body_now) {
-        defer_body(*result, t.method, PendingBody{id, args, std::nullopt, {}});
+    if (result && method->body && !t.generic_lambda) {
+        defer_body(*result, method, PendingBody{id, args, std::nullopt, {}});
     }
     forget_if_failed(t.functions, args, errors_before);
     return result;
 }
 
-std::optional<bool> TemplateEngine::type_trait(const std::string& name, const std::vector<TypeRef>& types) const {
+std::optional<bool> TemplateEngine::type_trait(const std::string& name, const std::vector<TypeRef>& args) const {
     const TypeTable& t = ctx_.types;
-    if (name == "__cppi_is_same" && types.size() == 2) {
-        return types[0] == types[1];
+    if (name == "__cppi_is_same" && args.size() == 2) {
+        return args[0] == args[1];
+    }
+    if (name == "__cppi_is_const" && args.size() == 1) {
+        return t.is_const(args.front());
+    }
+    std::vector<TypeRef> types;  // the others say the same of a `const int`
+    types.reserve(args.size());
+    for (const TypeRef arg : args) {
+        types.push_back(t.plain(arg));
     }
     if (name == "__cppi_is_base_of" && types.size() == 2) {  // <Base, Derived>
         return t.is_record(types[0]) && t.is_record(types[1]) &&
@@ -928,9 +1336,15 @@ std::optional<bool> TemplateEngine::type_trait(const std::string& name, const st
         if (t.is_void(types[0]) || t.is_void(types[1])) {
             return t.is_void(types[0]) && t.is_void(types[1]);
         }
-        BExpr probe;
+        BExpr probe;  // a value of `From`, or the object that it refers to
         probe.type = types[0];
         probe.node = BLoad{};
+        if (t.is_reference(types[0])) {
+            const TypeInfo& reference = t.info(types[0]);
+            probe.type = reference.target;
+            probe.is_const = reference.target_const;
+            probe.lvalue = reference.count != 1;
+        }
         return ctx_.overloads->rank(probe, types[1]) != ConversionRank::None;
     }
     if (types.size() != 1) {
@@ -1006,13 +1420,11 @@ bool TemplateEngine::holds(const ast::Expr& expr) {
     if (ctx_.fn == nullptr) {
         return false;
     }
-    const std::size_t errors_before = ctx_.sink.dropped_errors();
+    const detail::Trial trial(ctx_.sink);
     const std::size_t temps_mark = ctx_.fn->temporaries.size();
-    ctx_.sink.mute();
     auto bound = ctx_.expressions->bind_condition(expr);
-    ctx_.sink.unmute();
     ctx_.statements->drop_temporaries(temps_mark);
-    if (!bound || ctx_.sink.dropped_errors() != errors_before) {
+    if (!bound || trial.failed()) {
         return false;  // not even valid for these types: not satisfied
     }
     auto value = ctx_.constants.integer(*bound);
@@ -1024,7 +1436,10 @@ bool TemplateEngine::evaluate_concept(std::uint32_t id, const std::vector<TypeRe
     if (auto it = t.satisfied.find(args); it != t.satisfied.end()) {
         return it->second;
     }
-    if (args.size() != t.params.size() || t.concept_expr == nullptr || concept_depth_ > 64) {
+    const ast::Expr* const expr = args.size() == t.params.size() && t.concept_expr != nullptr && concept_depth_ <= 64
+                                      ? expanded(t, args, *t.concept_expr)
+                                      : nullptr;
+    if (expr == nullptr) {
         return false;
     }
     ++concept_depth_;
@@ -1032,8 +1447,7 @@ bool TemplateEngine::evaluate_concept(std::uint32_t id, const std::vector<TypeRe
     if (t.library) {
         library.emplace(ctx_, t.concept_expr->range);
     }
-    const ast::Expr& expr = *t.concept_expr;
-    const bool result = in_template_scope(t, args, [&] { return holds(expr); });
+    const bool result = in_template_scope(t, args, [&] { return holds(*expr); });
     --concept_depth_;
     templates_[id].satisfied[args] = result;
     return result;
@@ -1045,45 +1459,82 @@ std::optional<bool> TemplateEngine::concept_holds(const ast::TypeSpec& spec, Typ
         ctx_.report(DiagnosticFactory::unknown_type(range, spec.name, std::nullopt));
         return std::nullopt;
     }
-    std::vector<TypeRef> args{first};
-    for (const auto& desc : spec.template_args) {
-        auto resolved = ctx_.type_resolver->resolve(desc);
-        if (!resolved || resolved->is_auto) {
-            return std::nullopt;
-        }
-        args.push_back(resolved->type);
-    }
-    return evaluate_concept(*id, args);
+    auto written = written_args(templates_[*id], spec.template_args, {first});
+    const auto args = written ? complete_args(templates_[*id], std::move(*written), range) : std::nullopt;
+    return args ? std::optional(evaluate_concept(*id, *args)) : std::nullopt;
 }
 
-BExprPtr TemplateEngine::concept_value(const ast::CallExpr& id, SourceRange range) {
-    auto concept_id = find_concept(id.scope, id.callee);
-    if (!concept_id) {
-        const Symbol* symbol =
-            id.scope.empty() ? ctx_.symbols.lookup(id.callee) : ctx_.symbols.lookup_qualified(id.scope, id.callee);
-        if (symbol == nullptr) {
-            ctx_.report(DiagnosticFactory::unknown_identifier(id.callee_range, id.callee, std::nullopt));
-        } else if (symbol->kind != SymbolKind::Poisoned) {
+BExprPtr TemplateEngine::named_value(const ast::CallExpr& id, SourceRange range) {
+    Symbol* const symbol = ctx_.type_resolver->find(id, id.callee, id.callee_range);
+    ctx_.allow_library_name(symbol, id.callee_range, id.callee);
+    const bool functions =
+        symbol != nullptr && !symbol->templates.empty() && is_function(templates_[symbol->templates.front()]);
+    if (functions) {
+        return function_value(*symbol, id, range);
+    }
+    if (symbol == nullptr) {
+        ctx_.report(DiagnosticFactory::unknown_identifier(id.callee_range, id.callee, std::nullopt));
+        return nullptr;
+    }
+    const TemplateInfo* const t =
+        symbol->kind == SymbolKind::Template ? &templates_[symbol->templates.front()] : nullptr;
+    if (t == nullptr || (!t->is_concept && t->variable == nullptr)) {
+        if (symbol->kind != SymbolKind::Poisoned) {
             ctx_.report(DiagnosticFactory::unsupported_syntax(range, "type name"));
         }
         return nullptr;
     }
-    if (!ctx_.features.allow(Feature::Concepts, range)) {
+    if (t->is_concept && !ctx_.features.allow(Feature::Concepts, range)) {
         return nullptr;
     }
-    std::vector<TypeRef> args;
-    for (const auto& desc : id.template_args) {
-        auto resolved = ctx_.type_resolver->resolve(desc);
-        if (!resolved || resolved->is_auto) {
-            return nullptr;
-        }
-        args.push_back(resolved->type);
+    auto written = written_args(*t, id.template_args);
+    if (!written) {
+        return nullptr;
     }
-    if (args.size() != templates_[*concept_id].params.size()) {
+    const auto args = complete_args(*t, std::move(*written), range);
+    if (!args) {
         ctx_.report(DiagnosticFactory::template_deduction(id.callee_range, id.callee));
         return nullptr;
     }
-    return ExpressionBinder::constant(TypeTable::kBool, evaluate_concept(*concept_id, args) ? 1 : 0, range);
+    const std::uint32_t template_id = symbol->templates.front();
+    if (t->is_concept) {
+        return ExpressionBinder::constant(TypeTable::kBool, evaluate_concept(template_id, *args) ? 1 : 0, range);
+    }
+    if (auto why = unsatisfied(*t, *args, range)) {
+        ctx_.report(DiagnosticFactory::constraints_not_satisfied(id.callee_range, id.callee, why));
+        return nullptr;
+    }
+    const Symbol* const instance = instantiate_variable(template_id, *args, range);
+    return instance != nullptr && instance->kind == SymbolKind::Variable
+               ? ctx_.expressions->variable(*instance, display(*t, *args), range)
+               : nullptr;
+}
+
+BExprPtr TemplateEngine::function_value(const Symbol& symbol, const ast::CallExpr& id, SourceRange range) {
+    std::optional<Source> chosen;
+    for (const std::uint32_t candidate : symbol.templates) {
+        const TemplateInfo& t = templates_[candidate];
+        auto written = explicit_args(t, id.template_args, symbol.templates.size() > 1);
+        auto args = [&] {
+            const detail::Trial trial(ctx_.sink);
+            auto all = written ? complete_args(t, std::move(*written), range) : std::nullopt;
+            return all && !unsatisfied(t, *all, range) ? std::move(all) : std::nullopt;
+        }();
+        if (!args) {
+            continue;
+        }
+        if (chosen) {  // which one depends on what it is used for
+            ctx_.report(DiagnosticFactory::ambiguous_call(id.callee_range, id.callee, ""));
+            return nullptr;
+        }
+        chosen = Source{candidate, std::move(*args)};
+    }
+    if (!chosen) {
+        ctx_.report(DiagnosticFactory::template_deduction(id.callee_range, id.callee));
+        return nullptr;
+    }
+    const auto function = instantiate_function(chosen->id, chosen->args, range);
+    return function ? ctx_.expressions->function_pointer(*function, range) : nullptr;
 }
 
 std::optional<std::string> TemplateEngine::unsatisfied(const TemplateInfo& t, const std::vector<TypeRef>& args,
@@ -1091,22 +1542,31 @@ std::optional<std::string> TemplateEngine::unsatisfied(const TemplateInfo& t, co
     if (t.constrained.empty() && t.requirements.empty()) {
         return std::nullopt;
     }
+    std::optional<LibraryScope> library;
+    if (t.library) {  // it may ask for more than the program's standard has
+        library.emplace(ctx_, range);
+    }
     const auto constrained = t.constrained;  // copies: evaluating may add templates
     const auto requirements = t.requirements;
     for (const auto& entry : constrained) {
         const std::size_t index = entry.first;
-        const ast::TypeSpec* spec = entry.second;
-        if (index >= args.size()) {
+        const ast::TypeSpec* const spec = index < args.size() ? expanded(t, args, *entry.second) : nullptr;
+        if (spec == nullptr) {
             continue;
         }
-        // Resolved where the template was declared, with its parameters bound.
-        const auto ok = in_template_scope(t, args, [&] { return concept_holds(*spec, args[index], range); });
-        if (!ok.value_or(false)) {
-            return spec->name + "<" + ctx_.types.name(args[index]) + ">";
+        // Resolved where the template was declared, with its parameters bound: `std::integral... Ts`, each of them.
+        const auto each =
+            ctx_.types.is_pack(args[index]) ? ctx_.types.pack_elements(args[index]) : std::vector{args[index]};
+        for (const TypeRef arg : each) {
+            const auto ok = in_template_scope(t, args, [&] { return concept_holds(*spec, arg, range); });
+            if (!ok.value_or(false)) {
+                return spec->name + "<" + ctx_.types.name(arg) + ">";
+            }
         }
     }
-    for (const ast::Expr* clause : requirements) {
-        if (!in_template_scope(t, args, [&] { return holds(*clause); })) {
+    for (const ast::Expr* written : requirements) {
+        const ast::Expr* const clause = expanded(t, args, *written);
+        if (clause == nullptr || !in_template_scope(t, args, [&] { return holds(*clause); })) {
             return std::string("requires-clause");
         }
     }
@@ -1122,7 +1582,7 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
             if (!resolved || resolved->is_auto) {
                 return nullptr;
             }
-            types.push_back(resolved->type);
+            types.push_back(resolved->is_const ? ctx_.types.const_of(resolved->type) : resolved->type);
         }
         if (auto answer = type_trait(call.callee, types)) {
             return ExpressionBinder::constant(TypeTable::kBool, *answer ? 1 : 0, range);
@@ -1137,13 +1597,12 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         }
         return ctx_.expressions->allocate(resolved->type, std::move(args.front()), range);
     }
-    Symbol* symbol =
-        call.scope.empty() ? ctx_.symbols.lookup(call.callee) : ctx_.symbols.lookup_qualified(call.scope, call.callee);
+    Symbol* symbol = ctx_.type_resolver->find(call, call.callee, call.callee_range);
     ctx_.allow_library_name(symbol, call.callee_range, call.callee);
     // Member function templates: `Factory::make<int>()`, or `get<int>(x)` inside the class.
     std::optional<std::uint32_t> member_record;
-    if (call.scope.size() == 1 && symbol == nullptr) {
-        const Symbol* scope = ctx_.symbols.lookup(call.scope.front());
+    if (!call.scope.empty() && symbol == nullptr) {
+        const Symbol* scope = ctx_.type_resolver->find_scope(call.scope, call.scope_class.get(), call.callee_range);
         if (scope != nullptr && scope->kind == SymbolKind::Type && ctx_.types.is_record(scope->type)) {
             member_record = ctx_.types.info(scope->type).decl;
         }
@@ -1169,6 +1628,10 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         return ctx_.expressions->call_candidates(call.callee, {}, std::move(args), range, call.callee_range,
                                                  std::move(self), true, instances, true);
     }
+    if (symbol != nullptr && symbol->kind == SymbolKind::Template && templates_[symbol->templates.front()].alias) {
+        const auto type = instantiate_named(symbol, call.template_args, call.callee, call.callee_range);
+        return type ? ctx_.expressions->functional_cast(*type, std::move(args), range) : nullptr;
+    }
     const bool class_name =
         symbol != nullptr && ((symbol->kind == SymbolKind::Type && origin(symbol->type)) ||
                               (symbol->kind == SymbolKind::Template && templates_[symbol->templates.front()].is_class));
@@ -1177,6 +1640,8 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         ast::TypeSpec named;
         named.name = call.callee;
         named.scope = call.scope;
+        named.scope_class = call.scope_class;
+        named.empty_args = call.empty_args;
         named.range = call.callee_range;
         std::optional<TypeRef> type;
         if (!call.template_args.empty() || !lacks_arguments(named)) {
@@ -1187,7 +1652,7 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         if (!type) {
             return nullptr;
         }
-        return ctx_.expressions->construct_temporary(*type, std::move(args), range);
+        return ctx_.expressions->construct_temporary(*type, std::move(args), range, true);
     }
     // `f<int>(x)` names only the templates of `f`, also when ordinary functions share the name.
     const bool has_templates =
@@ -1199,26 +1664,20 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
         }
         return nullptr;
     }
-    std::vector<TypeRef> explicit_args;
-    for (const auto& desc : call.template_args) {
-        // `twice<3>()`: read against the first template's parameters (types or values).
-        auto resolved = template_arg(templates_[symbol->templates.front()], explicit_args.size(), desc);
-        if (!resolved) {
-            return nullptr;
-        }
-        explicit_args.push_back(*resolved);
-    }
-
     std::vector<Callee> candidates;
-    std::optional<std::string> rejected;  // a constraint some candidate did not meet
-    std::vector<bool> constrained;        // per candidate: its template has constraints
-    for (const std::uint32_t id : symbol->templates) {
+    std::optional<std::string> rejected;                       // a constraint some candidate did not meet
+    const std::vector<std::uint32_t> ids = symbol->templates;  // copy: instantiating may add templates
+    const std::size_t errors_before = ctx_.sink.errors();
+    bool read = false;  // the arguments written are for one of them at least
+    for (const std::uint32_t id : ids) {
         const TemplateInfo& t = templates_[id];
-        if (t.is_class || t.is_concept) {
+        if (!is_function(t)) {
             continue;
         }
-        const auto& decl = std::get<ast::FunctionDef>(t.inner->node).decl;
-        auto type_args = deduce_all(t, decl, explicit_args, pointers(args));
+        const auto written = explicit_args(t, call.template_args, ids.size() > 1);
+        read = read || written;
+        const ast::FunctionDecl& decl = function_decl(t);
+        auto type_args = written ? deduce_all(t, decl, *written, pointers(args)) : std::nullopt;
         if (!type_args) {
             continue;
         }
@@ -1226,31 +1685,21 @@ BExprPtr TemplateEngine::call(const ast::CallExpr& call, std::vector<BExprPtr> a
             rejected = std::move(why);
             continue;
         }
-        if (auto fid = instantiate_function(id, *type_args, range)) {
+        if (auto fid = as_candidate(ids.size() > 1, [&] { return instantiate_function(id, *type_args, range); })) {
             candidates.push_back(Callee{false, *fid});
-            constrained.push_back(!t.constrained.empty() || !t.requirements.empty());
         }
     }
     if (candidates.empty()) {
-        ctx_.report(rejected ? DiagnosticFactory::constraints_not_satisfied(call.callee_range, call.callee, rejected)
-                             : DiagnosticFactory::template_deduction(call.callee_range, call.callee));
+        if (!read) {
+            (void)explicit_args(templates_[ids.front()], call.template_args, false);  // says what is wrong with them
+        }
+        if (ctx_.sink.errors() == errors_before) {
+            ctx_.report(rejected
+                            ? DiagnosticFactory::constraints_not_satisfied(call.callee_range, call.callee, rejected)
+                            : DiagnosticFactory::template_deduction(call.callee_range, call.callee));
+        }
         return nullptr;
     }
-    // More constrained beats less constrained: an unconstrained candidate with
-    // the same parameters as a satisfied constrained one is dropped (simplified
-    // partial ordering by constraints).
-    std::vector<Callee> preferred;
-    for (std::size_t i = 0; i < candidates.size(); ++i) {
-        bool shadowed = false;
-        for (std::size_t j = 0; j < candidates.size() && !constrained[i] && !shadowed; ++j) {
-            shadowed = constrained[j] &&
-                       ctx_.overloads->param_types(candidates[j]) == ctx_.overloads->param_types(candidates[i]);
-        }
-        if (!shadowed) {
-            preferred.push_back(candidates[i]);
-        }
-    }
-    candidates = std::move(preferred);
     auto chosen = ctx_.overloads->resolve(call.callee, candidates, args, range);
     if (!chosen) {
         return nullptr;

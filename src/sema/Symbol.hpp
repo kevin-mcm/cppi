@@ -62,6 +62,8 @@ struct Symbol {
     bool global = false;
     /// Variable: a reference (the slot holds an address).
     bool reference = false;
+    bool rvalue_reference = false;  ///< Variable: declared `T&&`, which only `decltype` tells from `T&`
+    bool copied = false;            ///< Variable: a class received by value; the slot points to the caller's copy
     /// Variable: first cell in its frame or the global area.
     std::uint32_t offset = 0;
     std::optional<std::int64_t> constant;  ///< value of a const variable with a constant initializer
@@ -82,10 +84,10 @@ struct Symbol {
     /// Namespace: its scope; Type (class): its static members.
     Scope* scope = nullptr;
 
-    // Static data member: the class it belongs to, and its access (ast::Access)
-    /// Static data member: its class.
+    // Static data member, type or enumerator of a class: the class, and its access (ast::Access)
+    /// The class it is a member of.
     std::optional<std::uint32_t> member_of;
-    /// Static data member: its access (an ast::Access).
+    /// Its access there (an ast::Access).
     std::uint8_t member_access = 0;
 };
 

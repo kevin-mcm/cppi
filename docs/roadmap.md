@@ -45,24 +45,34 @@ Conan 2, CMake with presets, GoogleTest, Google Benchmark, libFuzzer, clang-form
 - Classes with access control, constructors (member initializer lists, delegating constructors), static data members and static member functions, destructors (run at end of scope, on `delete`, and for temporaries), implicit and user-defined copy constructor and `operator=`.
 - Operator overloading (member and free functions, found by argument-dependent lookup), conversion operators, `operator->`, `operator[]`, `operator()`.
 - Single, multiple and virtual inheritance (including the diamond), virtual functions, pure virtual functions and abstract classes, `override`/`final`.
-- Class and function templates with deduction, default template arguments, and member function templates.
+- Class and function templates with deduction, default template arguments, and member function templates; specializations, full and partial, and members defined outside their class.
+- `friend`, types inside classes, `static` variables of a function, and `dynamic_cast`.
 - Exceptions: `throw`, `try`/`catch` by type, by base class and `catch (...)`, `throw;`, destructors run while unwinding, uncaught exceptions explained (E0404).
 
-## ✅ Standard library (minimal)
+## ✅ Standard library
 
-Written in C++ and compiled together with the player's code (see [ADR 0008](adr/0008-standard-library-prelude.md)): `std::cout`/`std::endl`, `std::string`, `std::to_string`, `std::vector` (it constructs and destroys only the elements it holds), `std::map`, `std::pair`/`std::make_pair` (with `==`, `!=`, `<`, `<=`, `>`, `>=`), `std::queue`, `std::stack`, `std::priority_queue`, `std::initializer_list` (braced lists, C++11), `std::array`, `std::tuple` (up to four elements, `std::make_tuple`, `std::get`, `std::tie`), `std::function` (up to three parameters), `std::less`/`std::greater`/`std::equal_to`, `std::min`/`std::max`/`std::abs`/`std::swap`, `std::sort`, `std::stable_sort`, `std::reverse`, `std::find`, `std::find_if`, `std::find_if_not`, `std::count`, `std::count_if`, `std::all_of`/`std::any_of`/`std::none_of`, `std::min_element`/`std::max_element` (with or without a comparator), `std::fill`, `std::accumulate`, `std::iota`, `std::unique_ptr`/`std::make_unique`, `std::shared_ptr`/`std::make_shared`, `std::optional`/`std::nullopt`, `std::variant` (up to four alternatives, with `std::get`, `std::get_if`, `std::holds_alternative`, `std::visit`), the exception hierarchy (`std::exception`, `logic_error`, `runtime_error`, `out_of_range`, `invalid_argument`, `length_error`, `overflow_error`, `bad_optional_access`, `bad_variant_access`), and the concepts `same_as`, `integral`, `signed_integral`, `unsigned_integral`, `floating_point`, `convertible_to`, `derived_from`.
+Written in C++ and compiled together with the player's code (see [ADR 0008](adr/0008-standard-library-prelude.md)). What nearly every program uses goes with all of them; the rest, only with those that name it.
+
+- **Containers:** `std::vector`, `std::array`, `std::list`, `std::deque`, `std::set` and `std::map` with their `multi` and `unordered` versions, `std::queue`, `std::stack`, `std::priority_queue`, `std::span` and `std::initializer_list`. Their iterators work with `for`, the algorithms and `<iterator>`.
+- **Texts:** `std::string`, `std::string_view`, `std::to_string`, `std::stoi` and its family, `std::stringstream`, `std::cout` with `<iomanip>` and the flags of a stream, `std::format`, `std::print`, and `std::formatter` for a class.
+- **Values:** `std::pair`, `std::tuple` (up to four elements), `std::optional`, `std::variant` (up to four alternatives), `std::any`, `std::expected`.
+- **Algorithms and functions:** `<algorithm>`, `<numeric>`, the operators of `<functional>`, `std::function`, `std::invoke`, `std::ref`, `std::hash`.
+- **Memory:** `std::unique_ptr`, `std::shared_ptr`, `std::weak_ptr` and how they are made.
+- **Mathematics and C:** `<cmath>`, `<cctype>`, `<cstring>`, `<cstdlib>`, `std::numeric_limits`, `std::numbers`.
+- **Types:** `<type_traits>`, `<concepts>` and the concepts of iterators.
+- **Exceptions:** `std::exception` and those that derive from it.
 
 ## ✅ Modern C++
 
-- C++11: `auto`, lambdas (captures by value and by reference, `this` and `[*this]`), braced lists and `std::initializer_list`, `T{...}`, function pointers, constructor templates, range-for (arrays and classes with `begin`/`end`), `nullptr`, `enum class`, rvalue references and `std::move`, `= delete`/`= default`, `explicit`, delegating constructors, type aliases.
+- C++11: `auto`, `decltype`, lambdas (captures by value and by reference, `this` and `[*this]`), braced lists and `std::initializer_list`, `T{...}`, function pointers, constructor templates, range-for (arrays and classes with `begin`/`end`), `nullptr`, `enum class`, rvalue references and `std::move`, `= delete`/`= default`, `explicit`, delegating and inherited constructors, type aliases and their templates, templates with any number of arguments, `auto f() -> int`, raw strings, attributes (with a warning for `[[nodiscard]]` and another for `[[deprecated]]`).
 - Non-type template parameters (`template <class T, int N>`).
-- C++14: binary literals, digit separators, generic lambdas (`[](auto x)`), deduced return types (`auto f()`).
-- C++17: structured bindings, `if constexpr` (the discarded branch is not compiled), `inline` static members, `std::optional`, `std::variant`.
+- C++14: binary literals, digit separators, generic lambdas (`[](auto x)`), deduced return types (`auto f()`, `decltype(auto)`), templates of variables.
+- C++17: structured bindings, `if constexpr` (the discarded branch is not compiled), `if` and `switch` with an initializer, fold expressions, `namespace a::b`, deduction guides, `inline` static members, `std::optional`, `std::variant`.
 - C++23: multidimensional `operator[]` (`m[2, 3]`), `std::expected`, `std::optional::and_then`/`transform`/`or_else`, `std::to_underlying`.
 - Objects that move: rvalue overloads, forwarding references and `std::forward`, containers that move their elements and build them in place (`emplace_back`).
 - User-defined literals (C++11) and class templates without their `<...>` (C++17).
 - Library names follow the standard: using a name newer than the program's standard is E0304.
-- C++20: `operator<=>` and defaulted comparisons, designated initializers, `consteval`, concepts (`concept`, `requires` clauses and expressions, constrained template parameters, `Concept auto` parameters and abbreviated function templates, overloads ordered by constraints), with E0238 explaining which constraint failed.
+- C++20: `operator<=>` and defaulted comparisons, designated initializers, `consteval`, `constinit`, `using enum`, lambdas with `<class T>`, concepts (`concept`, `requires` clauses and expressions, constrained template parameters, `Concept auto` parameters and abbreviated function templates, overloads ordered by constraints), with E0238 explaining which constraint failed.
 
 ## ✅ Preprocessor
 
@@ -78,8 +88,10 @@ Written in C++ and compiled together with the player's code (see [ADR 0008](adr/
 
 - `std::async`, `std::future` and `std::promise`; `thread_local`.
 - Pointers to data members, and `.*` and `->*`: for now `std::invoke`, `std::function` and `std::thread` take `&Class::function`.
-- `std::variant` with more than four alternatives, `std::function` and `std::tuple` with more parameters.
-- More containers (`set`, `deque`) and algorithms; ranges.
+- `std::variant` and `std::tuple` with more than four types.
+- Ranges (`std::ranges` and the views), `std::cin`, `<random>`, regular expressions.
+- `union`, `this` as a parameter and `if consteval` (C++23), `std::unreachable`.
+- Objects in constants: `static_assert(name.size() == 5)` with a `constexpr std::string_view`.
 - C++20 coroutines and modules.
 
 ## Known technical debt

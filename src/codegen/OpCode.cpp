@@ -33,6 +33,7 @@ std::string_view to_string(OpCode op) noexcept {
         case OpCode::PtrSub: return "PTR_SUB";
         case OpCode::PtrDiff: return "PTR_DIFF";
         case OpCode::PtrOffset: return "PTR_OFFSET";
+        case OpCode::DynamicCast: return "DYNAMIC_CAST";
         case OpCode::Add: return "ADD";
         case OpCode::Sub: return "SUB";
         case OpCode::Mul: return "MUL";

@@ -6,6 +6,7 @@
 
 #include "parse/Parser.hpp"
 
+#include "parse/GrammarGaps.hpp"
 #include "parse/SyntaxChecker.hpp"
 #include "parse/TreeConverter.hpp"
 #include "parse/TreeSitterUtils.hpp"
@@ -52,7 +53,8 @@ Parser::~Parser() = default;
 ParseResult Parser::parse(std::string_view source, const SourceMap& map) {
     repair_budget_ = kRepairBudget;
     map_ = map.empty() ? nullptr : &map;
-    ParseResult result = parse_repairing(source, 0);
+    const auto filled = GrammarGaps::fill(source);
+    ParseResult result = parse_repairing(filled ? std::string_view(*filled) : source, source, 0);
     map_ = nullptr;
     for (Diagnostic& d : result.diagnostics) {
         d.range = map.original(d.range);
@@ -65,7 +67,7 @@ ParseResult Parser::parse(std::string_view source, const SourceMap& map) {
     return result;
 }
 
-ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool convert) {
+ParseResult Parser::parse_once(std::string_view source, std::string_view program, const TSTree* tree, bool convert) {
     ParseResult result;
     if (tree == nullptr) {
         result.diagnostics.push_back(detail::DiagnosticFactory::syntax_error({}));
@@ -76,7 +78,7 @@ ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool
         SyntaxChecker(result.diagnostics, kMaxSyntaxErrors).check(root);
         if (result.diagnostics.empty() && convert) {
             const MapScope places(map_);
-            result.unit = TreeConverter(source).convert_unit(root);
+            result.unit = TreeConverter(program, result.warnings).convert_unit(root);
         }
         return result;
     }
@@ -162,8 +164,9 @@ ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool
         return result;
     }
     const MapScope places(map_);
-    const TreeConverter top(source);
-    const TreeConverter inner(wrapped);
+    const TreeConverter top(program, result.warnings);
+    wrapped.replace(1, program.size(), program);
+    const TreeConverter inner(wrapped, result.warnings);
     for (const Item& item : items) {
         if (item.from_block) {
             const FirstRowShift shift(1);
@@ -175,9 +178,9 @@ ParseResult Parser::parse_once(std::string_view source, const TSTree* tree, bool
     return result;
 }
 
-ParseResult Parser::parse_repairing(std::string_view source, std::size_t depth) {
+ParseResult Parser::parse_repairing(std::string_view source, std::string_view program, std::size_t depth) {
     const Tree tree = parse_tree(source);
-    ParseResult result = parse_once(source, tree.get(), true);
+    ParseResult result = parse_once(source, program, tree.get(), true);
     // As many errors as reported at most: garbage, not a forgotten token.
     if (result.ok() || depth >= kMaxRepairs || result.diagnostics.size() >= kMaxSyntaxErrors) {
         return result;
@@ -193,7 +196,7 @@ ParseResult Parser::parse_repairing(std::string_view source, std::size_t depth) 
     std::string repaired(source.substr(0, repair->offset));
     repaired.append(repair->token);
     repaired.append(source.substr(repair->offset));
-    const ParseResult rest = parse_repairing(repaired, depth + 1);
+    const ParseResult rest = parse_repairing(repaired, repaired, depth + 1);
 
     // Where the token goes: right after the last token before it.
     SourceLocation at{1, 1};
@@ -264,7 +267,8 @@ std::optional<Parser::Repair> Parser::find_missing_token(std::string_view source
             continue;
         }
         const std::uint32_t count = ts_node_child_count(node);
-        if (count == 0 || is_comment(node) || kind_of(node) == "string_literal" || kind_of(node) == "char_literal") {
+        if (count == 0 || is_comment(node) || kind_of(node) == "string_literal" || kind_of(node) == "char_literal" ||
+            kind_of(node) == "raw_string_literal") {
             if (end > start && end >= window_start && end <= error_end) {
                 ends.push_back(end);
             }
@@ -308,7 +312,7 @@ std::optional<Parser::Repair> Parser::find_missing_token(std::string_view source
             std::string attempt(source.substr(0, offset));
             attempt.append(token);
             attempt.append(source.substr(offset));
-            const ParseResult r = parse_once(attempt, parse_tree(attempt).get(), false);
+            const ParseResult r = parse_once(attempt, attempt, parse_tree(attempt).get(), false);
             if (r.diagnostics.empty()) {
                 return Repair{offset, token};
             }

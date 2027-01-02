@@ -1,0 +1,3 @@
+examples/levels/22-any-number.cpp:6:12: error E0301: Para usar las expresiones de plegado (args + ...) necesitas C++17 (estás usando C++14)
+  6 |     return (baskets + ... + 0);
+    |            ^~~~~~~~~~~~~~~~~~~

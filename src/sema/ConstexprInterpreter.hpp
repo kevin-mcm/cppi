@@ -6,7 +6,8 @@
 ///
 /// It walks the bound tree of the function with its own frame of cells.
 /// Anything it cannot do at compile time (pointers, objects, calls to non-
-/// constexpr functions, I/O) makes the call "not a constant".
+/// constexpr functions, I/O) makes the call "not a constant". The only
+/// references are `const T&` to a number, which stand for its value.
 ///
 /// @author kevin-mcm <kevincardenasmiranda9@gmail.com>
 /// @date 2026-10-08
@@ -42,8 +43,8 @@ public:
     /// `hook` runs before a call reads the function: its body may not be bound yet.
     void before_call(std::function<void(std::uint32_t)> hook) { before_call_ = std::move(hook); }
 
-    /// The result of calling constexpr function `function` with scalar
-    /// arguments (as cell bits), or nullopt if it is not a constant.
+    /// The result of calling constexpr function `function` with scalar arguments (as cell bits),
+    /// or nullopt if it is not a constant. A reference, in both, is the value of what it refers to.
     [[nodiscard]] std::optional<std::int64_t> call(std::uint32_t function, const std::vector<std::int64_t>& args);
 
     /// Reads a variable of the frame (`lvalue` is a local, or an element of a local array).
@@ -69,7 +70,9 @@ private:
                                std::optional<std::int64_t>& result);
     /// The frame cell an lvalue denotes.
     [[nodiscard]] std::optional<std::uint32_t> cell(const BExpr& lvalue, ConstEvaluator::Frame& frame) const;
-    /// The value of `expr` as cell bits.
+    /// True if the evaluation can receive or return a `type`: a number, or a `const T&` to one.
+    [[nodiscard]] bool evaluable(TypeRef type) const;
+    /// The value of `expr` as cell bits; the value at `expr`, if it is the address that a reference takes.
     [[nodiscard]] std::optional<std::int64_t> value(const BExpr& expr, ConstEvaluator::Frame& frame) const;
     /// Cell bits of a scalar of `type` as a Value (nullopt for pointers).
     [[nodiscard]] std::optional<ConstEvaluator::Value> as_value(std::int64_t bits, TypeRef type) const;

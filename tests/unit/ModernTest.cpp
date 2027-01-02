@@ -306,6 +306,33 @@ TEST(Modern, TheLibraryIsFreeAndItsInternalsStayHidden) {
     EXPECT_EQ(small.compiled.program->instruction_count(), 3);
 }
 
+TEST(Modern, AConstexprVariableIsComputedBeforeTheProgramRuns) {
+    const std::string sum = R"(
+        constexpr int sum(int n) { int total = 0; for (int i = 1; i <= n; ++i) { total += i; } return total; }
+        constexpr double half(int n) { double total = 0; for (int i = 1; i <= n; ++i) { total += 0.5; } return total; }
+    )";
+    for (const std::string body : {
+             "int main() { constexpr int n = sum(100); std::cout << n; }",
+             "constexpr int n = sum(100); int main() { std::cout << n; }",
+             "constinit int n = sum(100); int main() { std::cout << n; }",
+             "int main() { static constexpr int n = sum(100); std::cout << n; }",
+             "struct Farm { static constexpr int n = sum(100); }; int main() { std::cout << Farm::n; }",
+             "template <int N> constexpr int all = sum(N); int main() { std::cout << all<100>; }",
+             "constexpr int n = sum(100); std::cout << n;",
+             "int main() { constexpr double n = half(10100); std::cout << n; }",
+             "int main() { constexpr bool big = sum(100) > 100; std::cout << (big ? 5050 : 0); }",
+         }) {
+        SCOPED_TRACE(body);
+        const auto r = run(sum + body, cpp20);
+        CPPI_REQUIRE(r.compiled.ok());
+        EXPECT_EQ(r.result.output, "5050");
+        EXPECT_LT(r.result.operations, 12U);
+    }
+    // Without `constexpr`, when it is computed is up to the compiler: here, when the program runs.
+    const auto plain = run(sum + "int main() { int n = sum(100); std::cout << n; }", cpp20);
+    EXPECT_GT(plain.result.operations, 300U);
+}
+
 TEST(Modern, StdMapKeepsKeysSorted) {
     const char* program = R"(
         #include <map>
@@ -1056,7 +1083,7 @@ std::sort(v.begin(), v.end());
     EXPECT_EQ(pairs[0].range.begin.line, 5);
     EXPECT_EQ(pairs[1].code, DiagCode::InstantiatedFrom);
     EXPECT_EQ(pairs[1].severity, Severity::Note);
-    EXPECT_EQ(pairs[1].arg_text("function"), "std::sort<pair<P, int>>");
+    EXPECT_EQ(pairs[1].arg_text("function"), "std::sort<pair<P, int>*>");
     EXPECT_EQ(pairs[1].range, pairs[0].range);
 
     // A struct of the player's, in the library and in the player's own code.

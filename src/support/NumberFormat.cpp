@@ -6,6 +6,7 @@
 
 #include "support/NumberFormat.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstdio>
@@ -35,6 +36,35 @@ namespace {
 std::string_view decimal_point() {
     const char* point = std::localeconv()->decimal_point;  // NOLINT(concurrency-mt-unsafe): read once, not kept
     return point != nullptr && *point != '\0' ? std::string_view(point) : std::string_view(".");
+}
+
+/// What printf wrote, with "." as its decimal point ("%g" uses LC_NUMERIC's, and never groups digits).
+std::string in_c_locale(std::string out) {
+    if (const std::string_view point = decimal_point(); point != ".") {
+        if (const auto at = out.find(point); at != std::string::npos) {
+            out.replace(at, point.size(), ".");
+        }
+    }
+    return out;
+}
+
+/// The shortest text with the same value: with an exponent only if it is shorter, as std::to_chars.
+std::string round_trip(double value) {
+    std::array<char, 400> buffer{};
+    for (int digits = 0; digits < 18; ++digits) {
+        const int n = std::snprintf(buffer.data(), buffer.size(), "%.*e", digits, value);
+        const std::string scientific = in_c_locale({buffer.data(), static_cast<std::size_t>(std::max(n, 0))});
+        if (!std::isfinite(value) || std::strtod(buffer.data(), nullptr) == value) {
+            const std::size_t e = scientific.find('e');
+            const int exponent = e == std::string::npos
+                                     ? 0
+                                     : std::atoi(scientific.c_str() + e + 1);  // NOLINT(cert-err34-c): printf wrote it
+            const int m = std::snprintf(buffer.data(), buffer.size(), "%.*f", std::max(digits - exponent, 0), value);
+            const std::string fixed = in_c_locale({buffer.data(), static_cast<std::size_t>(std::max(m, 0))});
+            return fixed.size() <= scientific.size() ? fixed : scientific;
+        }
+    }
+    return "?";
 }
 
 /// Decimal literals of at most 19 digits whose value and power of ten are
@@ -107,28 +137,33 @@ std::optional<double> parse_exact(std::string_view text) {
 }  // namespace
 
 std::string NumberFormat::shortest(double value) {
-    std::array<char, 64> buffer{};
+    return format(value, 6, 'g');
+}
+
+std::string NumberFormat::format(double value, int precision, char style) {
+    std::array<char, 400> buffer{};
+    precision = std::min(precision, 60);
 #if CPPI_HAS_FLOAT_CHARCONV
-    // Specified as printf's "%.6g" in the "C" locale.
-    const auto [end, error] =
-        std::to_chars(buffer.data(), buffer.data() + buffer.size(), value, std::chars_format::general, 6);
-    if (error != std::errc{}) {
-        return "?";
+    // With a precision, they are specified as printf's in the "C" locale.
+    char* const last = buffer.data() + buffer.size();
+    auto as = std::chars_format::general;
+    if (style == 'f' || style == 'e') {
+        as = style == 'f' ? std::chars_format::fixed : std::chars_format::scientific;
     }
-    return {buffer.data(), end};
+    const auto [end, error] = precision < 0 ? std::to_chars(buffer.data(), last, value)
+                                            : std::to_chars(buffer.data(), last, value, as, precision);
+    return error == std::errc{} ? std::string(buffer.data(), end) : "?";
 #else
-    const int n = std::snprintf(buffer.data(), buffer.size(), "%.6g", value);
+    if (precision < 0) {
+        return round_trip(value);
+    }
+    const int n = style == 'f'   ? std::snprintf(buffer.data(), buffer.size(), "%.*f", precision, value)
+                  : style == 'e' ? std::snprintf(buffer.data(), buffer.size(), "%.*e", precision, value)
+                                 : std::snprintf(buffer.data(), buffer.size(), "%.*g", precision, value);
     if (n < 0 || static_cast<std::size_t>(n) >= buffer.size()) {
         return "?";
     }
-    std::string out(buffer.data(), static_cast<std::size_t>(n));
-    // "%g" uses LC_NUMERIC's decimal point (and never groups digits).
-    if (const std::string_view point = decimal_point(); point != ".") {
-        if (const auto at = out.find(point); at != std::string::npos) {
-            out.replace(at, point.size(), ".");
-        }
-    }
-    return out;
+    return in_c_locale({buffer.data(), static_cast<std::size_t>(n)});
 #endif
 }
 

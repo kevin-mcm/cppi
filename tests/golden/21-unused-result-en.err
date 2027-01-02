@@ -1,0 +1,3 @@
+examples/levels/21-unused-result.cpp:9:5: warning E0244: The result of 'plant' is not used
+  9 |     plant(5);
+    |     ^~~~~~~~

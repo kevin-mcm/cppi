@@ -25,6 +25,7 @@ bool in_scope(const VariableMeta& v, SourceLocation at) {
 
 constexpr int kMaxDepth = 4;
 constexpr std::uint32_t kMaxElements = 64;
+constexpr std::uint32_t kMaxLetters = 256;
 
 }  // namespace
 
@@ -91,7 +92,8 @@ Variable VariableInspector::render(std::string name, std::uint32_t address, std:
             if (depth >= kMaxDepth) {
                 break;
             }
-            v.children.push_back(render(f.name, address + f.offset, f.type, depth + 1));
+            v.children.push_back(f.reference ? render_referred(f, address + f.offset, depth + 1)
+                                             : render(f.name, address + f.offset, f.type, depth + 1));
             simple = simple && v.children.back().children.empty();
             summary += (summary.empty() ? "" : ", ") + f.name + "=" + v.children.back().value;
         }
@@ -107,54 +109,139 @@ Variable VariableInspector::render(std::string name, std::uint32_t address, std:
     return v;
 }
 
+Variable VariableInspector::render_referred(const TypeMeta::Field& field, std::uint32_t address, int depth) const {
+    const TypeMeta& t = program_.types[field.type];
+    const std::uint32_t cells = std::max<std::uint32_t>(1, t.cells);
+    if (memory_.initialized(address) && memory_.check(memory_.value(address), cells) == Memory::Fault::None) {
+        return render(field.name, PackedPointer::address(memory_.value(address)), field.type, depth);
+    }
+    Variable v;
+    v.name = field.name;
+    v.type = t.name;
+    v.initialized = memory_.initialized(address);
+    v.value = v.initialized ? "dangling reference" : "?";
+    return v;
+}
+
+std::optional<std::int64_t> VariableInspector::member(const TypeMeta& t, std::uint32_t address,
+                                                      std::string_view name) const {
+    const auto field = std::ranges::find(t.fields, name, &TypeMeta::Field::name);
+    if (field == t.fields.end() || !memory_.initialized(address + field->offset)) {
+        return std::nullopt;
+    }
+    return memory_.value(address + field->offset);
+}
+
+std::optional<VariableInspector::Elements> VariableInspector::elements(const TypeMeta& t, std::uint32_t address) const {
+    Elements out;
+    out.type = t.element;
+    const std::uint32_t cells = std::max<std::uint32_t>(1, program_.types[t.element].cells);
+    const std::uint32_t most = t.name.starts_with("string") ? kMaxLetters : kMaxElements;
+    const auto shown = [&out, most] { return std::min(out.count, most); };
+    const auto counted = [&out](std::optional<std::int64_t> size) {
+        out.count = static_cast<std::uint32_t>(std::max<std::int64_t>(0, size.value_or(0)));
+        return size.has_value();
+    };
+    if (const auto ring = std::ranges::find(t.fields, "ring_", &TypeMeta::Field::name); ring != t.fields.end()) {
+        // Nodes: each one begins with its links, whose first one is the next node, and then comes the element.
+        const TypeMeta& links = program_.types[ring->type];
+        const std::uint32_t start = address + ring->offset;
+        if (!counted(member(links, start, "size"))) {
+            return std::nullopt;
+        }
+        const std::uint32_t head = program_.types[links.fields.front().type].cells;
+        std::uint32_t node = start;
+        for (std::uint32_t i = 0; i < shown(); ++i) {
+            const std::int64_t next = memory_.value(node);
+            if (!memory_.initialized(node) || memory_.check(next, head + cells) != Memory::Fault::None) {
+                break;  // in the middle of a change
+            }
+            node = PackedPointer::address(next);
+            out.places.push_back(node + head);
+        }
+        return out;
+    }
+    if (!counted(member(t, address, "size_"))) {
+        return std::nullopt;
+    }
+    if (const auto blocks = member(t, address, "blocks_")) {  // std::deque: blocks of 16, and a table with them
+        const std::int64_t first = member(t, address, "first_").value_or(0);
+        const std::int64_t places = std::max<std::int64_t>(1, member(t, address, "table_").value_or(0)) * 16;
+        for (std::uint32_t i = 0; i < shown() && *blocks != 0; ++i) {
+            const auto at = static_cast<std::uint32_t>((first + i) % places);
+            const std::int64_t block = memory_.value(PackedPointer::address(*blocks) + at / 16);
+            out.places.push_back(PackedPointer::address(block) + at % 16 * cells);
+        }
+        return out;
+    }
+    const auto data = member(t, address, "data_");
+    if (!data) {
+        return std::nullopt;
+    }
+    for (std::uint32_t i = 0; i < shown() && *data != 0; ++i) {
+        out.places.push_back(PackedPointer::address(*data) + i * cells);
+    }
+    return out;
+}
+
 bool VariableInspector::render_container(Variable& v, const TypeMeta& t, std::uint32_t address, int depth) const {
-    // The prelude's containers keep their elements in a heap block: `data_`
-    // points to it and `size_` counts the ones in use.
-    const bool vector = t.name.starts_with("vector<");
-    if (!vector && t.name != "string") {
+    if (!t.library) {
         return false;
     }
-    const TypeMeta::Field* data = nullptr;
-    const TypeMeta::Field* size = nullptr;
-    for (const auto& f : t.fields) {
-        if (f.name == "data_" && program_.types[f.type].kind == ValueKind::Pointer) {
-            data = &f;
-        } else if (f.name == "size_") {
-            size = &f;
+    // What holds the container that it uses, or its elements in an array.
+    for (const std::string_view inside : {"c", "__elems"}) {
+        const auto field = std::ranges::find(t.fields, inside, &TypeMeta::Field::name);
+        if (field != t.fields.end()) {
+            Variable contents = render(std::move(v.name), address + field->offset, field->type, depth);
+            contents.type = t.name;
+            v = std::move(contents);
+            return true;
         }
     }
-    if (data == nullptr || size == nullptr || !memory_.initialized(address + size->offset) ||
-        !memory_.initialized(address + data->offset)) {
+    if (t.element == 0) {
         return false;
     }
-    const auto count = static_cast<std::uint32_t>(std::max<std::int64_t>(0, memory_.value(address + size->offset)));
-    const std::int64_t raw = memory_.value(address + data->offset);
-    const std::uint32_t element = program_.types[data->type].element;
-    const std::uint32_t cells = std::max<std::uint32_t>(1, program_.types[element].cells);
-    const std::uint32_t block = raw == 0 ? 0 : PackedPointer::address(raw);
-    if (!vector) {
+    const std::optional<Elements> found = elements(t, address);
+    if (!found) {
+        return false;
+    }
+    const Elements& shown = *found;
+    if (t.name == "string" || t.name == "string_view") {
         std::string text;
-        for (std::uint32_t i = 0; i < count && block != 0 && i < 256; ++i) {
-            text += static_cast<char>(memory_.value(block + i));
+        for (const std::uint32_t place : shown.places) {
+            text += static_cast<char>(memory_.value(place));
         }
-        v.value = "\"" + text + "\"";
+        v.value = "\"" + text + (shown.count > shown.places.size() ? "..." : "") + "\"";
         return true;
     }
+    const bool keys = t.name.find("map<") < t.name.find('<');  // std::map, std::unordered_multimap...
     std::string summary;
     bool simple = true;
-    for (std::uint32_t i = 0; i < count && block != 0 && i < kMaxElements && depth < kMaxDepth; ++i) {
-        v.children.push_back(render("[" + std::to_string(i) + "]", block + i * cells, element, depth + 1));
+    for (std::uint32_t i = 0; i < shown.places.size() && depth < kMaxDepth; ++i) {
+        std::string name = "[" + std::to_string(i) + "]";
+        std::uint32_t place = shown.places[i];
+        std::uint32_t type = shown.type;
+        std::string key;
+        if (keys) {  // the value that each key has
+            const TypeMeta& pair = program_.types[type];
+            key = render("", place, pair.fields[0].type, depth + 1).value;
+            name = "[" + key + "]";
+            place += pair.fields[1].offset;
+            type = pair.fields[1].type;
+            key += "=";
+        }
+        v.children.push_back(render(std::move(name), place, type, depth + 1));
         simple = simple && v.children.back().children.empty();
-        summary += (i > 0 ? ", " : "") + v.children.back().value;
+        summary += (i > 0 ? ", " : "") + key + v.children.back().value;
     }
-    if (count == 0) {
+    if (shown.count == 0) {
         v.value = "{}";
     } else if (!simple) {
         v.value = "{...}";
-    } else if (count <= 8) {
+    } else if (shown.count <= 8) {
         v.value = "{" + summary + "}";
     } else {
-        v.value = "{size=" + std::to_string(count) + "}";
+        v.value = "{size=" + std::to_string(shown.count) + "}";
     }
     return true;
 }
@@ -176,6 +263,9 @@ std::optional<std::string> VariableInspector::path_in(std::uint32_t address, std
     }
     if (t.kind == ValueKind::Record && !t.library) {
         for (const auto& f : t.fields) {
+            if (f.reference) {
+                continue;  // what it refers to has its own name
+            }
             if (auto p = path_in(address, start + f.offset, f.type, name + "." + f.name)) {
                 return p;
             }
@@ -232,7 +322,9 @@ std::vector<Variable> VariableInspector::globals() const {
     std::vector<Variable> out;
     out.reserve(program_.globals.size());
     for (const auto& v : program_.globals) {
-        out.push_back(render(v.name, Memory::kStackBase + v.offset, v.type, 0));
+        if (!v.library) {
+            out.push_back(render(v.name, Memory::kStackBase + v.offset, v.type, 0));
+        }
     }
     return out;
 }

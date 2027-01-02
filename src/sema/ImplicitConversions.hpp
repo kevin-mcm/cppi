@@ -23,7 +23,18 @@ namespace cppi::sema {
 
 /// Exact match beats promotion beats a standard conversion beats a
 /// user-defined conversion (a converting constructor).
-enum class ConversionRank : std::uint8_t { Exact, Promotion, Conversion, UserDefined, None };
+/// EnumValue: an unscoped enum to the type it says for its values, before the one that this type becomes.
+/// Among the conversions of a pointer, the one to a base class is better than to `void*`, and this one than to bool.
+enum class ConversionRank : std::uint8_t {
+    Exact,
+    EnumValue,
+    Promotion,
+    Conversion,
+    ToVoidPointer,
+    PointerToBool,
+    UserDefined,
+    None
+};
 
 /// The implicit (and explicit) conversions between types.
 class ImplicitConversions {

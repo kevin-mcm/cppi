@@ -75,6 +75,14 @@ public:
     }
     /// A non-type template argument of type `type` (`3` in `std::array<int, 3>`).
     [[nodiscard]] TypeRef template_value(TypeRef type, std::int64_t value);
+    /// `const T` as a template argument (a reference is never const).
+    [[nodiscard]] TypeRef const_of(TypeRef type);
+    /// A template argument without the `const` of const_of().
+    [[nodiscard]] TypeRef plain(TypeRef type) const { return is_const(type) ? types_[type].target : type; }
+    /// What the pack of a template stands for: types, or template_value()s.
+    [[nodiscard]] TypeRef pack_of(const std::vector<TypeRef>& elements);
+    /// The elements of a pack_of().
+    [[nodiscard]] const std::vector<TypeRef>& pack_elements(TypeRef pack) const { return packs_[types_[pack].decl]; }
     /// The value of a template_value() type.
     [[nodiscard]] std::int64_t template_value_of(TypeRef value) const;
     /// A new enum type.
@@ -127,6 +135,8 @@ public:
     [[nodiscard]] bool is_error(TypeRef t) const { return kind(t) == TypeKind::Error; }
     /// True for `void`.
     [[nodiscard]] bool is_void(TypeRef t) const { return kind(t) == TypeKind::Void; }
+    /// `void*`, a pointer to who knows what: nothing can be read through it.
+    [[nodiscard]] bool is_void_pointer(TypeRef t) const { return is_pointer(t) && is_void(info(t).target); }
     /// True for enumerations.
     [[nodiscard]] bool is_enum(TypeRef t) const { return kind(t) == TypeKind::Enum; }
     /// True for `enum class` types.
@@ -143,6 +153,10 @@ public:
     [[nodiscard]] bool is_function_pointer(TypeRef t) const { return is_pointer(t) && is_function(types_[t].target); }
     /// True for references.
     [[nodiscard]] bool is_reference(TypeRef t) const { return kind(t) == TypeKind::Reference; }
+    /// `const T` as a template argument.
+    [[nodiscard]] bool is_const(TypeRef t) const { return kind(t) == TypeKind::Const; }
+    /// What a pack stands for.
+    [[nodiscard]] bool is_pack(TypeRef t) const { return kind(t) == TypeKind::Pack; }
     /// bool, the char, short, int and long families, and unscoped enums.
     [[nodiscard]] bool is_integral(TypeRef t) const;
     /// unsigned char, unsigned short, unsigned int, unsigned long.
@@ -153,6 +167,10 @@ public:
     }
     /// Bits of an integer type (bool: 1; enums: 32); 0 for anything else.
     [[nodiscard]] static std::uint32_t integer_bits(TypeKind k);
+    /// True if an integer type of kind `k` has the value `value`.
+    [[nodiscard]] static bool holds(TypeKind k, std::int64_t value);
+    /// The type of the values of an enum (`unsigned char` in `enum E : unsigned char`); any other type, itself.
+    [[nodiscard]] TypeRef value_type(TypeRef t) const { return is_enum(t) ? enum_info(t).underlying : t; }
     /// Integral or double.
     [[nodiscard]] bool is_arithmetic(TypeRef t) const;
     /// Values that fit in one cell: arithmetic, enums, pointers, nullptr.
@@ -173,6 +191,9 @@ private:
     /// Function types: (result, parameters), indexed by TypeInfo::decl.
     std::deque<std::pair<TypeRef, std::vector<TypeRef>>> signatures_;
     std::map<std::pair<TypeRef, std::vector<TypeRef>>, TypeRef> function_types_;
+    /// What packs stand for, indexed by TypeInfo::decl, and the type of each.
+    std::deque<std::vector<TypeRef>> packs_;
+    std::map<std::vector<TypeRef>, TypeRef> pack_types_;
     std::map<std::tuple<TypeKind, TypeRef, bool, std::uint32_t, std::uint32_t>, TypeRef> interned_;
     /// Enums, by index.
     std::deque<EnumInfo> enums_;

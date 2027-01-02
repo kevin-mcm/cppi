@@ -117,6 +117,9 @@ enum class Conv : std::uint8_t {
     Retype,      ///< same bits, different type (enum -> int)
     ArrayDecay,  ///< array lvalue -> pointer to its first element
     PtrOffset,   ///< derived* -> base*: add `offset` cells (null stays null)
+    /// Pointer to an object of a polymorphic class -> to the part of `record` of the same complete object,
+    /// or null if it has none.
+    DynamicCast,
 };
 
 // --- Expressions ----------------------------------------------------------------------
@@ -134,6 +137,8 @@ struct BVar {
     bool global = false;
     /// A reference: the slot holds the referred object's address.
     bool reference = false;
+    bool rvalue_reference = false;         ///< declared `T&&`
+    bool copied = false;                   ///< a class received by value: see Symbol::copied
     std::uint32_t cells = 1;               ///< size of the object it denotes
     std::optional<std::int64_t> constant;  ///< const variable with a known value
     std::string name;                      ///< for messages
@@ -253,6 +258,8 @@ struct BConditional {
     BExprPtr then_expr;
     /// Evaluated when false.
     BExprPtr else_expr;
+    /// Frame slot where both sides create the object that they give.
+    std::optional<std::uint32_t> result_temp;
 };
 
 /// A call to a function of the program (player or library).
@@ -294,6 +301,7 @@ struct BConvert {
     /// PtrOffset through a virtual base: its record index; its position is
     /// read from the object's header at runtime, then `offset` is added.
     std::optional<std::uint32_t> virtual_base;
+    std::uint32_t record = 0;  ///< DynamicCast: the class asked for
 };
 
 /// `lhs, rhs`: evaluates both, yields `rhs`.
@@ -421,11 +429,27 @@ struct BInitHeaders {
     bool unpriced = false;
 };
 
-/// A sequence of statements with the destructors to run when it is left.
+/// A sequence of statements with the destructors to run when it is left (it has one of the two lists).
 struct BBlock {
     /// The statements.
     std::vector<BStmt> statements;
     std::vector<BStmt> cleanup;  ///< destructor calls run on every exit, in order
+    std::vector<BStmt> unwind;   ///< those that run only if an exception leaves it: what a constructor has built
+};
+
+/// The temporary of the frame at `offset` is complete: if an exception passes from here to its BRelease, it is
+/// destroyed.
+struct BReady {
+    /// First frame cell of the temporary.
+    std::uint32_t offset = 0;
+};
+
+/// The end of the full-expression of the temporary at `offset`, which is destroyed.
+struct BRelease {
+    /// First frame cell of the temporary.
+    std::uint32_t offset = 0;
+    /// The calls to its destructor.
+    std::vector<BStmt> destroyed;
 };
 
 /// `if (condition) then_stmt else else_stmt`.
@@ -502,6 +526,21 @@ struct BTry {
 /// The exception being handled is destroyed (unless it was rethrown).
 struct BEndCatch {};
 
+/// Initializes a static local variable: `body` runs the first time that the program gets here.
+struct BOnce {
+    /// The global cell that tells whether it has run.
+    std::uint32_t done = 0;
+    /// The initialization.
+    BStmtPtr body;
+};
+
+/// An object that is destroyed when the program ends has just been constructed
+/// (see BoundProgram::exit_order).
+struct BAtExit {
+    /// Its number, in the order in which they are bound.
+    std::uint32_t object = 0;
+};
+
 /// A bound statement: its source range and node.
 struct BStmt {
     /// Where it is in the source.
@@ -512,7 +551,7 @@ struct BStmt {
     bool library = false;
     /// The node itself.
     std::variant<BExprStmt, BStore, BCopy, BZero, BUninit, BInitHeaders, BBlock, BIf, BLoop, BBreak, BContinue, BReturn,
-                 BSwitch, BThrow, BTry, BEndCatch>
+                 BSwitch, BThrow, BTry, BEndCatch, BOnce, BAtExit, BReady, BRelease>
         node;
 };
 
@@ -555,6 +594,8 @@ struct BoundFunction {
     bool is_script = false;
     /// Has a body (only defined functions can be called).
     bool defined = false;
+    /// The temporaries that a BRelease destroys: their first frame cells.
+    std::vector<std::uint32_t> released;
     bool library = false;  ///< standard library code: no locations, hidden from debuggers
     bool throws = false;   ///< contains a throw: the program needs exception handlers
     /// The body.

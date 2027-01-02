@@ -24,13 +24,35 @@ target_sources(
           codegen/Disassembler.cpp
           codegen/OpCode.cpp
           codegen/Reachability.cpp
+          library/Algorithms.cpp
+          library/Associative.cpp
+          library/Callables.cpp
           library/Concurrency.cpp
+          library/Containers.cpp
+          library/Deques.cpp
           library/Headers.cpp
+          library/Iterators.cpp
+          library/LibraryParts.cpp
           library/LibraryStandards.cpp
+          library/Lists.cpp
+          library/Operators.cpp
+          library/Pointers.cpp
           library/Prelude.cpp
+          library/Formats.cpp
+    library/Functions.cpp
+    library/Anything.cpp
+    library/Spans.cpp
+    library/Numbers.cpp
+    library/Sequences.cpp
+    library/Streams.cpp
+    library/Texts.cpp
+          library/TypeTraits.cpp
+          library/Unordered.cpp
+          library/Values.cpp
           parse/ConditionEvaluator.cpp
           parse/EscapeDecoder.cpp
           parse/FeatureScanner.cpp
+          parse/GrammarGaps.cpp
           parse/IntegerLiteralParser.cpp
           parse/MacroExpander.cpp
           parse/NodeFeatureMap.cpp
@@ -45,6 +67,7 @@ target_sources(
           sema/Analyzer.cpp
           sema/CaptureAnalysis.cpp
           sema/ClassHierarchy.cpp
+          sema/ConditionalBinder.cpp
           sema/ConstEvaluator.cpp
           sema/ConstexprInterpreter.cpp
           sema/DeclarationBinder.cpp
@@ -54,13 +77,18 @@ target_sources(
           sema/InitializerBinder.cpp
           sema/LvalueCloner.cpp
           sema/MemberLookup.cpp
+          sema/OptionalPart.cpp
           sema/OverloadResolver.cpp
+          sema/PackExpander.cpp
           sema/PendingBodies.cpp
           sema/StatementBinder.cpp
           sema/SymbolTable.cpp
           sema/TemplateEngine.cpp
+          sema/TemplateMatcher.cpp
+          sema/TemplateSpecializations.cpp
           sema/TypeResolver.cpp
           sema/TypeTable.cpp
+          sema/UsingBinder.cpp
           support/CppIdentifier.cpp
           support/DiagCode.cpp
           support/Diagnostic.cpp
@@ -70,7 +98,8 @@ target_sources(
           support/FeatureSet.cpp
           support/FunctionBuilder.cpp
           support/HostRegistry.cpp
-          support/NumberFormat.cpp
+          support/MathFunctions.cpp
+    support/NumberFormat.cpp
           support/Standard.cpp
           vm/HostCallInvoker.cpp
           vm/Memory.cpp
@@ -78,6 +107,7 @@ target_sources(
           vm/Scheduler.cpp
           vm/VariableInspector.cpp
           vm/Vm.cpp
+          vm/VmTexts.cpp
           vm/VmThreads.cpp
   PUBLIC FILE_SET
          public_headers

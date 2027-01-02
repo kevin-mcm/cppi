@@ -33,6 +33,7 @@ enum class DiagCode : std::uint16_t {
     InvalidPaste = 109,             ///< args: left, right (two pieces that `##` cannot join)
     ExpansionTooLarge = 110,        ///< args: limit (pieces of code that macros can write)
     ExpandedFrom = 111,             ///< note; args: macro, text (what the macro above became)
+    UnknownEscape = 112,            ///< warning; args: escape (`"\_"`: it has no meaning)
     // Semantic ----------------------------------------------------------
     UnknownFunction = 200,          ///< args: name, [suggestion]
     UnknownIdentifier = 201,        ///< args: name, [suggestion]
@@ -78,6 +79,13 @@ enum class DiagCode : std::uint16_t {
     Narrowing = 241,                ///< args: from, to (a narrowing conversion inside braces, C++11)
     DesignatorOrder = 242,          ///< args: member (out of declaration order, repeated, or mixed)
     TemplateTooDeep = 243,          ///< args: template (it needs too many instances of itself)
+    UnusedResult = 244,             ///< warning; args: function (`[[nodiscard]]`, C++17)
+    DeprecatedFunction = 245,       ///< warning; args: function, [reason] (`[[deprecated]]`, C++14)
+    NotPolymorphic = 246,           ///< args: class (`dynamic_cast` from a class without `virtual`)
+    PackNotExpanded = 247,          ///< args: name (a pack without `...` after what uses it, C++11)
+    NothingToExpand = 248,          ///< no args (`...` after something that names no pack)
+    PackSizesDiffer = 249,          ///< args: first, second (packs expanded together)
+    EmptyFold = 250,                ///< args: op (a fold of no elements without a first value, C++17)
     // Language features -------------------------------------------------
     FeatureLocked = 300,            ///< args: feature
     FeatureRequiresStandard = 301,  ///< args: feature, required, current

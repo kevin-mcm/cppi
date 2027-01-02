@@ -46,7 +46,16 @@ enum class Intrinsic : std::uint8_t {
     AtomicBegin,      ///< void __cppi_atomic_begin(long* object, int operation, int order): what follows is atomic
     AtomicEnd,        ///< void __cppi_atomic_end()
     CountAdd,         ///< int __cppi_count_add(int* count, int change): changes a count at once and returns it
-    Count,            ///< number of intrinsics
+    CountJoin,        ///< bool __cppi_count_join(int* count): adds 1 to a count, unless it is 0: then, false
+    // Texts and numbers.
+    WriteChars,    ///< void __cppi_write_chars(const char* text, int length)
+    CopyChars,     ///< void __cppi_copy_chars(char* to, const char* from, int count): as std::memmove
+    FormatDouble,  ///< int __cppi_format_double(char* out, double value, int precision, char style): as printf's
+                   ///< "%.*f" (or 'e', 'g'...), at most 400 letters; it returns how many
+    ParseDouble,   ///< double __cppi_parse_double(const char* text, int length): the text is a number without a sign
+    Math,          ///< double __cppi_math(int function, double x, double y): see MathFunctions
+    Address,       ///< unsigned long __cppi_address(const void* object): a number for each object
+    Count,         ///< number of intrinsics
 };
 
 /// Signatures of the intrinsics.
@@ -106,6 +115,29 @@ public:
             case Intrinsic::AtomicEnd: return {"__cppi_atomic_end", TypeTable::kVoid, {}};
             case Intrinsic::CountAdd:
                 return {"__cppi_count_add", TypeTable::kInt, {types.pointer_to(TypeTable::kInt), TypeTable::kInt}};
+            case Intrinsic::CountJoin:
+                return {"__cppi_count_join", TypeTable::kBool, {types.pointer_to(TypeTable::kInt)}};
+            case Intrinsic::WriteChars:
+                return {"__cppi_write_chars",
+                        TypeTable::kVoid,
+                        {types.pointer_to(TypeTable::kChar, true), TypeTable::kInt}};
+            case Intrinsic::CopyChars:
+                return {
+                    "__cppi_copy_chars",
+                    TypeTable::kVoid,
+                    {types.pointer_to(TypeTable::kChar), types.pointer_to(TypeTable::kChar, true), TypeTable::kInt}};
+            case Intrinsic::FormatDouble:
+                return {"__cppi_format_double",
+                        TypeTable::kInt,
+                        {types.pointer_to(TypeTable::kChar), TypeTable::kDouble, TypeTable::kInt, TypeTable::kChar}};
+            case Intrinsic::ParseDouble:
+                return {"__cppi_parse_double",
+                        TypeTable::kDouble,
+                        {types.pointer_to(TypeTable::kChar, true), TypeTable::kInt}};
+            case Intrinsic::Math:
+                return {"__cppi_math", TypeTable::kDouble, {TypeTable::kInt, TypeTable::kDouble, TypeTable::kDouble}};
+            case Intrinsic::Address:
+                return {"__cppi_address", TypeTable::kULong, {types.pointer_to(TypeTable::kVoid, true)}};
             case Intrinsic::Count: break;
         }
         return {};

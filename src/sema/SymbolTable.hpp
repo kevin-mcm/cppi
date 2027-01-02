@@ -17,6 +17,7 @@
 
 #include <deque>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -62,7 +63,7 @@ public:
 
     /// A scope for a class's static members (`Counter::count`), owned here.
     [[nodiscard]] Scope* new_class_scope() {
-        namespaces_.emplace_back(Scope::Kind::Namespace);
+        namespaces_.emplace_back(Scope::Kind::Class);
         return &namespaces_.back();
     }
 
@@ -81,7 +82,7 @@ public:
     [[nodiscard]] Scope& global() { return *stack_.front(); }
     /// True outside any function: declarations are globals.
     [[nodiscard]] bool at_global_scope() const noexcept {
-        return stack_.back()->kind() == Scope::Kind::Global || stack_.back()->kind() == Scope::Kind::Namespace;
+        return stack_.back()->kind() != Scope::Kind::Function && stack_.back()->kind() != Scope::Kind::Block;
     }
 
     /// Innermost declaration of `name` (namespaces opened with `using` included: what a function
@@ -90,9 +91,14 @@ public:
     /// Like lookup(), but only what function and block scopes declare: class members come
     /// between local names and those of namespaces, also of the ones that a block uses.
     [[nodiscard]] Symbol* lookup_local(std::string_view name);
-    /// `a::b::name`: `scope` names namespaces or classes (their static members).
+    /// `a::b::name`: `scope` names namespaces or classes (their static members and types);
+    /// `::name`, whose scope is {""}, belongs to the global namespace.
     [[nodiscard]] Symbol* lookup_qualified(const std::vector<std::string>& scope, std::string_view name);
-    /// The namespace named by `scope`, or nullptr.
+    /// `name` in the namespace or class that `scope` names inside `start`.
+    [[nodiscard]] Symbol* lookup_inside(Scope& start, std::span<const std::string> scope, std::string_view name);
+    /// Does some namespace have functions called `name`, friends included?
+    [[nodiscard]] bool names_function(std::string_view name);
+    /// The namespace or class named by `scope`, or nullptr.
     [[nodiscard]] Scope* find_namespace(const std::vector<std::string>& scope);
 
     /// The current chain of scopes (to come back to it later).
@@ -118,6 +124,8 @@ public:
     [[nodiscard]] std::optional<std::string> qualified_name(std::string_view name, bool (*filter)(const Symbol&)) const;
 
 private:
+    /// The namespace or class that `scope` names inside `start`, or nullptr.
+    [[nodiscard]] Scope* find_inside(Scope* start, std::span<const std::string> scope);
     /// `name` declared in `scope`, or in the namespaces it uses, or in the ones that those use...
     [[nodiscard]] Symbol* find_in(Scope& scope, std::string_view name, int depth = 0);
     /// What a name found in two namespaces in use means: functions add up as overloads, and of

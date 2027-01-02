@@ -14,6 +14,8 @@
 #include "ast/Stmt.hpp"
 #include "ast/TranslationUnit.hpp"
 
+#include <cppi/Diagnostic.hpp>
+
 #include <tree_sitter/api.h>
 
 #include <optional>
@@ -31,7 +33,8 @@ class TreeConverter {
 public:
     /// @param source The source text the tree was parsed from (must outlive the
     /// converter).
-    explicit TreeConverter(std::string_view source) noexcept : source_(source) {}
+    TreeConverter(std::string_view source, std::vector<Diagnostic>& warnings) noexcept
+        : source_(source), warnings_(warnings) {}
 
     /// Converts the whole program from the tree's root.
     [[nodiscard]] ast::TranslationUnit convert_unit(TSNode root) const;
@@ -47,6 +50,16 @@ private:
     [[nodiscard]] ast::Stmt make_stmt(TSNode node, Node payload) const;
     /// An Unsupported statement explaining which features `node` uses.
     [[nodiscard]] ast::Stmt unsupported_stmt(TSNode node) const;
+    /// `namespace farm::animals { ... }`, `inline namespace v2 { ... }`, `namespace { ... }`.
+    [[nodiscard]] std::optional<ast::Stmt> convert_namespace(TSNode node) const;
+    /// The names in `farm::animals`.
+    [[nodiscard]] std::vector<std::string> namespace_path(TSNode node) const;
+    /// `using namespace std;`, `using std::swap;`, `using enum Color;`.
+    [[nodiscard]] std::optional<ast::Stmt> convert_using(TSNode node) const;
+    /// `if (int n = count(); n > 3)` (C++17): a block with what `holder` declares first, and then `stmt`.
+    [[nodiscard]] ast::Stmt with_initializer(TSNode node, TSNode holder, ast::Stmt stmt) const;
+    /// The attributes of a declaration that change what is reported.
+    [[nodiscard]] ast::Attributes convert_attributes(TSNode node) const;
     /// The body of an `if`, a loop, etc. as one statement (several become a block).
     [[nodiscard]] ast::StmtPtr convert_child_statement(TSNode node) const;
     /// `{ ... }`.
@@ -67,6 +80,13 @@ private:
     [[nodiscard]] std::optional<ast::Stmt> convert_function_definition(TSNode node) const;
     /// `template <...>` around a function, class, alias or concept.
     [[nodiscard]] std::optional<ast::Stmt> convert_template(TSNode node) const;
+    /// `template <class T> requires C<T>`, with nothing inside yet.
+    [[nodiscard]] std::optional<ast::TemplateDecl> convert_template_head(TSNode node) const;
+    /// See ast::TemplateDecl::signature. `function`: its declaration, inside `node`.
+    [[nodiscard]] std::string signature_of(TSNode node, TSNode function,
+                                           const std::vector<ast::TemplateParam>& params) const;
+    /// `friend class Barn;`, `template <class T> friend void show(const T& t);`.
+    [[nodiscard]] std::optional<ast::FriendDecl> convert_friend(TSNode node) const;
     /// What a requires-clause asks for, as an expression.
     [[nodiscard]] ast::Expr convert_clause(TSNode clause) const;
     /// A constraint (`C<T> && D<T>`, `requires ...`) as an expression.
@@ -75,12 +95,20 @@ private:
     [[nodiscard]] ast::Expr convert_requires(TSNode node) const;
     /// True if the (possibly qualified) name ends in a template-id (`f<int>`).
     [[nodiscard]] bool has_template_name(TSNode node) const;
+    /// `(args + ...)` and the other three forms of a fold.
+    [[nodiscard]] ast::Expr convert_fold(TSNode node) const;
+    /// The names in `node` that can be packs to repeat: not those of an expansion inside it.
+    [[nodiscard]] std::vector<std::string> names_in(TSNode node) const;
     /// One function parameter.
     [[nodiscard]] std::optional<ast::Param> convert_param(TSNode p) const;
     /// `try` and its `catch` clauses.
     [[nodiscard]] std::optional<ast::Stmt> convert_try(TSNode node) const;
     /// A template parameter list.
     [[nodiscard]] std::optional<std::vector<ast::TemplateParam>> convert_template_params(TSNode node) const;
+    /// The `const`, `*` and `&` of `class U = const T*`, where `type` is the `T`: see GrammarGaps.
+    void complete_default_type(TSNode type, ast::TypeDesc& desc) const;
+    /// True if the program has a `const` between two nodes, which the grammar did not get.
+    [[nodiscard]] bool has_const_between(TSNode first, TSNode second) const;
     /// A member function template inside a class.
     [[nodiscard]] std::optional<ast::MethodTemplate> convert_method_template(TSNode node) const;
     /// `using Name = Type;`.
@@ -93,6 +121,10 @@ private:
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_spec(TSNode decl, bool is_field = false) const;
     /// A type node alone: a name, a template-id, a qualified name, `auto`...
     [[nodiscard]] std::optional<ast::TypeSpec> convert_type_node(TSNode type) const;
+    /// Reads what comes before the last name of `farm::Barn<int>::size`, and returns that name.
+    /// See TypeSpec::scope and TypeSpec::scope_class.
+    [[nodiscard]] std::optional<TSNode> convert_scope(TSNode node, std::vector<std::string>& scope,
+                                                      std::shared_ptr<ast::TypeSpec>& scope_class) const;
     /// Fills `out` from a declarator: name, pointers, references, array bounds.
     /// Returns false if the declarator is unsupported.
     [[nodiscard]] bool convert_declarator(TSNode node, ast::Declarator& out) const;
@@ -100,6 +132,8 @@ private:
     [[nodiscard]] std::optional<ast::VarDeclarator> convert_var_declarator(TSNode node) const;
     /// A function declaration from its declaration node and function declarator.
     [[nodiscard]] std::optional<ast::FunctionDecl> convert_function_decl(TSNode node, TSNode declarator) const;
+    /// `-> std::vector<T>&` after the parameters: the return type of `fn`; false if unsupported.
+    [[nodiscard]] bool convert_trailing_return(TSNode node, ast::FunctionDecl& fn) const;
     /// The name of a function declarator (`f`, `~T`, `operator+`); false if unsupported.
     bool name_function(TSNode name, ast::FunctionDecl& fn) const;
     /// A complete type as written in a cast, `sizeof` or a template argument.
@@ -108,6 +142,8 @@ private:
     [[nodiscard]] std::optional<std::vector<ast::TypeDesc>> convert_template_args(TSNode list) const;
     /// A `struct` or `class` specifier, with its members.
     [[nodiscard]] std::optional<ast::RecordDef> convert_record(TSNode node) const;
+    /// Adds a type declared inside a class to `record`; false if it is unsupported.
+    [[nodiscard]] bool convert_member_type(TSNode node, ast::Access access, ast::RecordDef& record) const;
     /// An `enum` or `enum class` specifier.
     [[nodiscard]] std::optional<ast::EnumDef> convert_enum(TSNode node) const;
     /// True if the declarator declares a function.
@@ -140,6 +176,8 @@ private:
     [[nodiscard]] ast::Expr unsupported_expr(TSNode node) const;
     /// A number literal node.
     [[nodiscard]] ast::Expr convert_number(TSNode node) const;
+    /// Gives a warning for each escape of `literal` that has no meaning, like `"\_"`.
+    void check_escapes(TSNode literal) const;
     /// A number literal from its spelling: integer or floating point.
     [[nodiscard]] ast::Expr convert_number_text(std::string_view spelling, SourceRange range) const;
     /// A literal with the suffix of a program or of the library: `100ms`, `"text"s`.
@@ -163,6 +201,8 @@ private:
 
     /// The source text.
     std::string_view source_;
+    /// What may be a mistake, as the compilers say.
+    std::vector<Diagnostic>& warnings_;
 };
 
 }  // namespace cppi::parse
