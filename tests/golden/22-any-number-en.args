@@ -1,0 +1,5 @@
+--std
+c++17
+--lang
+en
+examples/levels/22-any-number.cpp

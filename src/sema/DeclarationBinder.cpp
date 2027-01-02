@@ -1695,6 +1695,7 @@ void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* d
     }
     // A `return` whose value had an error was dropped: not a missing return.
     const bool body_failed = ctx_.sink.errors() != errors_before;
+    info.return_unknown = fc.undeduced || (deduces && !fc.deduced && body_failed);
     if (info.is_destructor && info.record) {
         ctx_.initializers->destroy_members(*info.record, body.cleanup);
     }

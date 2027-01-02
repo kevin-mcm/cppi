@@ -43,6 +43,8 @@ struct FunctionInfo {
     TypeRef return_type = 0;
     /// Its body, which nobody has bound yet, decides what it returns: PendingBodies::deduce().
     bool return_pending = false;
+    /// It did not say it, because it has errors: what uses a call to it has nothing to add.
+    bool return_unknown = false;
     /// Parameters, in order.
     std::vector<ParamInfo> params;
     /// Has a body.

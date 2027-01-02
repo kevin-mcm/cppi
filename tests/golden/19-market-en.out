@@ -1,0 +1,24 @@
+Initial world:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Output:
+3 products
+corn: 5
+eggs: 12
+milk: 5
+
+Final world:
+  " " " " "
+  " " " " "
+  " " " " "
+  " " " " "
+  @ " " " "
+
+Result: completed
+Operations: 419 / 10000
+Hay: 0
+Position: (0, 0)

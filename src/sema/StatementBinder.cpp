@@ -897,6 +897,7 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
     if (decl != nullptr && s.value && (decl->return_type.decltype_auto || !decl->declarator.parts.empty())) {
         const auto type = deduced_return(*decl, *s.value);
         if (!type) {
+            fn.undeduced = true;
             return;
         }
         fn.return_type = *type;
@@ -913,6 +914,7 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
         // `return Cow(3);`: once it is known that it is a Cow, it is created where the caller wants it.
         const auto made = ctx_.expressions->bind_unevaluated(*s.value);
         if (!made) {
+            fn.undeduced = true;
             return;
         }
         if (ctx_.types.is_record(made->type) && (!made->lvalue || made->expiring)) {
@@ -930,6 +932,7 @@ void StatementBinder::bind_first_return(const ast::ReturnStmt& s, SourceRange ra
             value = ctx_.expressions->to_rvalue(std::move(value));
         }
         if (!value) {
+            fn.undeduced = true;
             return;
         }
     }

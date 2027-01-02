@@ -33,11 +33,11 @@ bool FeatureGate::allow(Feature feature, SourceRange range) {
         return true;
     }
     if (!standard_allows(feature)) {
-        sink_.report(DiagnosticFactory::feature_requires_standard(range, feature, options_.standard));
+        sink_.report(DiagnosticFactory::feature_requires_standard(range, feature, options_.standard), true);
         return false;
     }
     if (options_.locked.contains(feature)) {
-        sink_.report(DiagnosticFactory::feature_locked(range, feature));
+        sink_.report(DiagnosticFactory::feature_locked(range, feature), true);
         return false;
     }
     return true;
@@ -50,7 +50,7 @@ bool FeatureGate::admit(const std::vector<ast::FeatureUse>& uses) {
     bool rejected = false;
     for (const auto& use : uses) {
         if (!standard_allows(use.feature)) {
-            sink_.report(DiagnosticFactory::feature_requires_standard(use.range, use.feature, options_.standard));
+            sink_.report(DiagnosticFactory::feature_requires_standard(use.range, use.feature, options_.standard), true);
             rejected = true;
         }
     }
@@ -60,7 +60,7 @@ bool FeatureGate::admit(const std::vector<ast::FeatureUse>& uses) {
     const auto locked =
         std::ranges::find_if(uses, [&](const ast::FeatureUse& use) { return options_.locked.contains(use.feature); });
     if (locked != uses.end()) {
-        sink_.report(DiagnosticFactory::feature_locked(locked->range, locked->feature));
+        sink_.report(DiagnosticFactory::feature_locked(locked->range, locked->feature), true);
         return false;
     }
     return true;
@@ -89,7 +89,7 @@ void FeatureGate::explain(const ast::Unsupported& construct, SourceRange range) 
     }
     for (const auto& use : construct.uses) {
         if (!is_implemented(use.feature)) {
-            sink_.report(DiagnosticFactory::feature_not_implemented(use.range, use.feature));
+            sink_.report(DiagnosticFactory::feature_not_implemented(use.range, use.feature), true);
             return;
         }
     }

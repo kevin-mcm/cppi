@@ -853,6 +853,26 @@ int main() {
     Bad<int, int> b;
 }
 )cpp", DiagCode::TemplateDeduction},
+    {"AMistakeInAFunctionWhoseTypeItSaysIsToldOnce", Standard::Cpp11, R"cpp(
+#include <iostream>
+template <class... Args>
+auto total(Args... args) -> decltype(0) {
+    return (args + ... + 0);
+}
+int main() {
+    std::cout << total(1, 2) << total(3);
+}
+)cpp", DiagCode::FeatureRequiresStandard},
+    {"NothingIsSaidOfWhatAFunctionWithMistakesReturns", Standard::Cpp17, R"cpp(
+#include <iostream>
+template <class... Args>
+auto total(Args... args) {
+    return (args + ... + missing);
+}
+int main() {
+    std::cout << total(1, 2) << total(3);
+}
+)cpp", DiagCode::UnknownIdentifier},
 };
 // clang-format on
 

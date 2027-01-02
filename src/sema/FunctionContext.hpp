@@ -42,6 +42,7 @@ struct FunctionContext {
     const BExpr* object = nullptr;             ///< a default member initializer: the object that `this` points to
     std::optional<std::uint32_t> result_slot;  ///< records returned through a hidden pointer
     bool deduced = false;                      ///< the first `return` decided the type: the others must have the same
+    bool undeduced = false;                    ///< that `return` has a mistake: nobody knows the type
     bool deduce_return = false;                ///< lambdas without `-> T`: the first return decides
     bool trial = false;                        ///< bound during a trial: what it uses waits (see PendingBodies)
 

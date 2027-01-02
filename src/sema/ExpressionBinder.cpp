@@ -603,6 +603,9 @@ BExprPtr ExpressionBinder::make_call(const Callee& callee, std::vector<BExprPtr>
     if (info.attributes.deprecated && ctx_.library_depth == 0) {
         ctx_.report(DiagnosticFactory::deprecated_function(range, info.display, info.attributes.reason));
     }
+    if (info.return_unknown) {
+        return nullptr;
+    }
     if (ctx_.unevaluated == 0) {
         ctx_.bodies->use(callee.id, range);
     }

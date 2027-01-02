@@ -1,0 +1,5 @@
+--std
+c++20
+--lang
+en
+examples/levels/20-receipt.cpp
