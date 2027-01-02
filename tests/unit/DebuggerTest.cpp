@@ -110,6 +110,36 @@ TEST(Debugger, TheCallStackShowsFunctionsAndTheirVariables) {
     EXPECT_EQ(find(globals, "total")->value, "0");
 }
 
+TEST(Debugger, GlobalsAreOnlyThoseOfTheProgram) {
+    for (const std::string code : {
+             "int mine = 3;",
+             "std::vector<int> mine = {2, 1}; std::sort(mine.begin(), mine.end(), std::greater<int>());",
+             "std::set<int> mine = {2, 1};",
+             "std::unordered_map<int, int> mine = {{1, 2}};",
+             "std::function<int()> mine = [] { return 1; };",
+             "std::string_view mine = \"hay\";",
+             "std::stringstream mine; mine << std::setw(4) << std::hex << 10;",
+             "std::string mine = std::format(\"{:>4}\", 3);",
+             "double mine = std::numbers::pi * std::sqrt(4.0);",
+             "int mine = std::numeric_limits<int>::max();",
+             "int mine = 0; std::tie(mine, std::ignore) = std::pair<int, int>(1, 2);",
+             "bool mine = std::is_same_v<int, double> || std::is_pointer<int>::value;",
+             "std::any mine = 3;",
+             "std::mutex mine; { std::lock_guard<std::mutex> held(mine); }",
+         }) {
+        SCOPED_TRACE(code);
+        cppi_test::RecordingHost recorder;
+        Interpreter interpreter(recorder.make_registry(), cppi_test::standard(Standard::Cpp20));
+        auto compiled = interpreter.compile(code + "\ntake_int(1);\n");
+        ASSERT_TRUE(compiled.ok());
+        auto execution = interpreter.start(*compiled.program);
+        ASSERT_EQ(execution.run().status, RunStatus::Completed);
+        const auto globals = execution.globals();
+        ASSERT_EQ(globals.size(), 1);
+        EXPECT_EQ(globals[0].name, "mine");
+    }
+}
+
 TEST(Debugger, PointersAreShownByWhatTheyPointTo) {
     cppi_test::RecordingHost recorder;
     Interpreter interpreter(recorder.make_registry());

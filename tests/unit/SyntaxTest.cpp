@@ -1102,6 +1102,35 @@ int main() {
     constexpr int x = a + 1;
 }
 )cpp", DiagCode::NotConstant},
+    {"ConstexprWithACallForAVariable", Standard::Cpp11, R"cpp(
+constexpr int twice(int n) {
+    return 2 * n;
+}
+int main() {
+    int a = 2;
+    constexpr int x = twice(a) + 1;
+}
+)cpp", DiagCode::NotConstant},
+    {"ConstinitWithACallForAVariable", Standard::Cpp20, R"cpp(
+constexpr int twice(int n) {
+    return 2 * n;
+}
+int a = 2;
+constinit int x = twice(twice(a));
+int main() {}
+)cpp", DiagCode::NotConstant},
+    {"ConstexprThatDependsOnAVariable", Standard::Cpp11, R"cpp(
+int main() {
+    bool open = true;
+    constexpr int x = open ? 1 : 2;
+}
+)cpp", DiagCode::NotConstant},
+    {"ConstexprWithAConditionOfAVariable", Standard::Cpp11, R"cpp(
+int main() {
+    bool open = true;
+    constexpr bool x = open && true;
+}
+)cpp", DiagCode::NotConstant},
     {"UsingAMemberThatDoesNotExist", Standard::Cpp98, R"cpp(
 struct A {
     void f() {}

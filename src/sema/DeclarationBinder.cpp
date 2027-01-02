@@ -418,7 +418,7 @@ bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::Var
     if (name.find('@') != std::string::npos) {
         // Debuggers do not show what the program does not name.
     } else if (lasting) {
-        ctx_.program.globals.push_back(GlobalDebug{name, offset, symbol.type});
+        ctx_.program.globals.push_back(GlobalDebug{name, offset, symbol.type, ctx_.library_depth > 0});
     } else {
         ctx_.program.functions[ctx_.fn->function].locals.push_back(
             LocalDebug{name, offset, symbol.type, reference,
@@ -566,19 +566,31 @@ BExprPtr DeclarationBinder::global_cell(std::uint32_t offset, TypeRef type, std:
 }
 
 bool DeclarationBinder::varies(const BExpr& expr) const {
-    return std::visit(detail::Overloaded{
-                          [&](const BCall& c) { return !c.indirect && !ctx_.functions[c.function].is_constexpr; },
-                          [&](const BHostCall&) { return true; },
-                          [&](const BLoad& load) {
-                              const auto* const variable = std::get_if<BVar>(&load.lvalue->node);
-                              return variable != nullptr && !load.lvalue->is_const && !variable->reference;
-                          },
-                          [&](const BConvert& c) { return varies(*c.operand); },
-                          [&](const BUnary& u) { return varies(*u.operand); },
-                          [&](const BBinary& b) { return varies(*b.lhs) || varies(*b.rhs); },
-                          [](const auto&) { return false; },
-                      },
-                      expr.node);
+    return std::visit(
+        detail::Overloaded{
+            [&](const BCall& c) {
+                return !c.indirect && (!ctx_.functions[c.function].is_constexpr ||
+                                       std::ranges::any_of(c.args, [&](const BExprPtr& arg) { return varies(*arg); }));
+            },
+            [&](const BHostCall&) { return true; },
+            [&](const BLoad& load) {
+                const auto* const variable = std::get_if<BVar>(&load.lvalue->node);
+                return variable != nullptr && !load.lvalue->is_const && !variable->reference;
+            },
+            [&](const BConvert& c) { return varies(*c.operand); },
+            [&](const BUnary& u) { return varies(*u.operand); },
+            [&](const BBinary& b) { return varies(*b.lhs) || varies(*b.rhs); },
+            [&](const BLogical& l) {  // the second side counts if the first one leads to it
+                const auto first = ctx_.constants.integer(*l.lhs);
+                return first.has_value() ? (*first != 0) == l.is_and && varies(*l.rhs) : varies(*l.lhs);
+            },
+            [&](const BConditional& c) {  // and only the side that is chosen
+                const auto chosen = ctx_.constants.integer(*c.condition);
+                return chosen.has_value() ? varies(*chosen != 0 ? *c.then_expr : *c.else_expr) : varies(*c.condition);
+            },
+            [](const auto&) { return false; },
+        },
+        expr.node);
 }
 
 void DeclarationBinder::compute_now(std::vector<BStmt>& statements, std::size_t first) {
@@ -1853,7 +1865,7 @@ Symbol* DeclarationBinder::reserve_static_member(std::uint32_t record, const ast
         ctx_.report(DiagnosticFactory::redefinition(range, display));
         return nullptr;
     }
-    ctx_.program.globals.push_back(GlobalDebug{display, symbol.offset, type});
+    ctx_.program.globals.push_back(GlobalDebug{display, symbol.offset, type, ctx_.library_depth > 0});
     if (!types.is_record(type)) {  // static storage starts zeroed
         BVar slot;
         slot.offset = symbol.offset;

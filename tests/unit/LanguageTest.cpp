@@ -499,6 +499,19 @@ TEST(Language, FeatureGatingAppliesToEveryStatement) {
         Calls{"take_int(6)"});
 }
 
+TEST(Language, AUsingInsideAClassIsAboutItsBase) {
+    Options no_namespaces = standard(Standard::Cpp11);
+    no_namespaces.locked.add(Feature::Namespaces);
+    const std::string program = R"(
+        struct Tool { Tool(int n) : n(n) {} int size() { return n; } int n; };
+        struct Hoe : Tool { using Tool::Tool; using Tool::size; int size(int more) { return n + more; } };
+        take_int(Hoe(3).size());
+        take_int(Hoe(3).size(2));
+    )";
+    EXPECT_EQ(output(program, no_namespaces), (Calls{"take_int(3)", "take_int(5)"}));
+    EXPECT_EQ(compile_error("using std::vector;", no_namespaces), DiagCode::FeatureLocked);
+}
+
 TEST(Language, AVirtualCallInABaseConstructorCallsTheBase) {
     // [class.cdtor]: while B's constructor runs, the object is a B.
     EXPECT_EQ(printed(R"(

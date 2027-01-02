@@ -29,6 +29,7 @@ struct GlobalDebug {
     std::uint32_t offset = 0;
     /// Its type.
     TypeRef type = 0;
+    bool library = false;  ///< of the standard library: the program did not write it
 };
 
 /// A type some `throw` uses: what the VM needs to destroy and describe it.

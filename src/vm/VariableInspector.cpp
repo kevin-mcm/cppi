@@ -322,7 +322,9 @@ std::vector<Variable> VariableInspector::globals() const {
     std::vector<Variable> out;
     out.reserve(program_.globals.size());
     for (const auto& v : program_.globals) {
-        out.push_back(render(v.name, Memory::kStackBase + v.offset, v.type, 0));
+        if (!v.library) {
+            out.push_back(render(v.name, Memory::kStackBase + v.offset, v.type, 0));
+        }
     }
     return out;
 }

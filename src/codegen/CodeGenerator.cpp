@@ -225,7 +225,7 @@ void CodeGenerator::build_metadata() {
         }
     }
     for (const GlobalDebug& g : program_.globals) {
-        out_.globals.push_back(VariableMeta{g.name, g.offset, g.type, false, {}});
+        out_.globals.push_back(VariableMeta{g.name, g.offset, g.type, false, {}, g.library});
     }
 }
 

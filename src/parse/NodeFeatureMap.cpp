@@ -222,13 +222,16 @@ std::optional<Feature> NodeFeatureMap::feature_of(TSNode node, std::string_view 
     if (kind == "template_declaration") {
         return template_feature(node);
     }
-    if (kind == "using_declaration") {
-        return has_child_of_kind(node, "enum") ? Feature::UsingEnum : Feature::Namespaces;
-    }
     const auto inside = [&](std::string_view around, Feature feature) {
         const TSNode parent = ts_node_parent(node);
         return !ts_node_is_null(parent) && kind_of(parent) == around ? std::optional<Feature>(feature) : std::nullopt;
     };
+    if (kind == "using_declaration") {
+        if (has_child_of_kind(node, "enum")) {
+            return Feature::UsingEnum;
+        }
+        return inside("field_declaration_list", Feature::Inheritance).value_or(Feature::Namespaces);
+    }
     if (kind == "trailing_return_type") {  // a lambda's is part of it
         return inside("function_declarator", Feature::TrailingReturnTypes);
     }

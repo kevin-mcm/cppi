@@ -109,7 +109,8 @@ struct VariableMeta {
     std::uint32_t type = 0;  ///< index in ProgramData::types
     /// A reference: the cell holds the address of the referred object.
     bool reference = false;
-    SourceRange scope;  ///< where it is visible
+    SourceRange scope;     ///< where it is visible
+    bool library = false;  ///< a global of the standard library, hidden from debuggers
 };
 
 /// A function of the program.

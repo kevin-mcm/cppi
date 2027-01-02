@@ -261,8 +261,7 @@ private:
     }
 
     void blank(const PpToken& first, const PpToken& last) {
-        std::string& text = filled();
-        std::fill(text.begin() + first.begin, text.begin() + last.end, ' ');
+        filled().replace(first.begin, last.end - first.begin, last.end - first.begin, ' ');
     }
 
     void write(const PpToken& token, char c) { filled()[token.begin] = c; }

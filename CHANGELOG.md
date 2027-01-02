@@ -30,9 +30,11 @@ The rest of the everyday library, and the parts of the language that it needs.
 - The library is made of parts: a program only compiles those whose names it uses, and of their functions, those that it calls.
 - A feature that a game does not lock can be used by its players, as always: lock the new ones in the levels that should not have them.
 - The value of a `constexpr` or `constinit` variable is computed while the program is compiled, and costs nothing when it runs.
-- A `constexpr` variable whose value is not known before the program runs gives E0216, and an object that holds a reference or something `const` cannot be assigned (E0237).
+- A `constexpr` variable whose value is not known before the program runs gives E0216, also when a `constexpr` function makes it from a variable, and an object that holds a reference or something `const` cannot be assigned (E0237).
 - A constructor marked `explicit` is no longer used to convert an argument or the value of `Box b = 3;`.
 - Pointers are written as their address, and not as 1.
+- `Execution::globals()` gives only the variables of the program, and not those of the library, such as `std::cout`.
+- `using Base::name;` inside a class needs the feature `inheritance`, and not `namespaces`.
 - `std::priority_queue` gives the elements of the same priority in the same order as libstdc++.
 
 ### Fixed
