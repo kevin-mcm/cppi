@@ -42,9 +42,17 @@ public:
                          std::vector<BStmt>& out, BExprPtr first = nullptr);
     /// From an already bound expression (natural category).
     bool initialize_from(BExprPtr target, TypeRef type, BExprPtr value, std::vector<BStmt>& out);
+    /// How the program writes that an object begins.
+    enum class Written : std::uint8_t {
+        Value,    ///< `T(a, b)`; in `T()`, what a constructor written by the compiler doesn't set is 0
+        Default,  ///< `T x;`
+        Copy      ///< `T x = value;`: not with an explicit constructor
+    };
     /// Runs a constructor (or aggregate/default initialization) with `args`.
     bool construct(BExprPtr target, TypeRef type, std::vector<BExprPtr> args, SourceRange range,
-                   std::vector<BStmt>& out);
+                   std::vector<BStmt>& out, Written how = Written::Value);
+    /// [dcl.init]: true if `T()` sets everything to 0 before `constructor` runs: the program doesn't write it.
+    [[nodiscard]] bool zeroes_first(std::uint32_t constructor) const;
     /// The default initializer of the data member `field` of `object` (`int hp = 100;`).
     bool initialize_default(BExprPtr slot, const BExpr& object, const FieldInfo& field, std::vector<BStmt>& out);
     /// No initializer at all. `complete`: `target` is a complete object (it
@@ -66,6 +74,9 @@ public:
     /// The std::initializer_list<E> type taken by an initializer-list
     /// constructor of `type` (first parameter, any others defaulted), if any.
     [[nodiscard]] std::optional<TypeRef> initializer_list_constructor(TypeRef type) const;
+    /// Can every element of `list` become an `element`? If not, `std::vector<std::string> v{3, "x"};`
+    /// gives arguments to another constructor.
+    [[nodiscard]] bool elements_convert(const ast::InitList& list, TypeRef element) const;
 
     /// Binds a reference variable: stores the address of the referent in `slot`.
     bool bind_reference(BExprPtr slot, TypeRef reference_type, const ast::Expr& init, std::vector<BStmt>& out);
@@ -91,9 +102,10 @@ public:
     };
     /// Runs the constructors of `record`'s bases and members for the
     /// constructor `fn` (its initializer list), then nothing else: the body
-    /// follows. `self` is `*this`.
+    /// follows. `self` is `*this`. `out` ends up as the place for the body: what follows a member that has a
+    /// destructor is inside a block that destroys it if an exception passes ([except.ctor]).
     /// @param inherited For a constructor that `using Base::Base;` declares: what it gives to the base's.
-    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out,
+    bool construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>*& out,
                            Inherited* inherited = nullptr);
     /// Body of an implicit copy constructor (move constructor, if `move`):
     /// copies (moves) every base and member from `*other` (members run their own).

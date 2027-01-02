@@ -189,6 +189,29 @@ public:
         }
     }
 
+    /// `if (unsigned(x) > 5)`: where a declaration can be, the grammar takes the word for the beginning of one.
+    /// With another letter it is a name, and the converter takes the word from the program.
+    void sized_casts() {
+        int open = 0;
+        for (std::size_t i = 1; i + 2 < tokens_.size(); ++i) {
+            const PpToken& token = tokens_[i];
+            const PpToken& before = tokens_[i - 1];
+            open += before.is("(") ? 1 : before.is(")") ? -1 : 0;
+            open = before.is("{") || before.is("}") ? 0 : open;
+            const bool type =
+                token.named("short") || token.named("long") || token.named("unsigned") || token.named("signed");
+            if (!type || !tokens_[i + 1].is("(") || tokens_[i + 2].is("*") || tokens_[i + 2].is("&")) {
+                continue;
+            }
+            const bool condition = before.is("(") && i > 1 &&
+                                   (tokens_[i - 2].named("if") || tokens_[i - 2].named("while") ||
+                                    tokens_[i - 2].named("switch") || tokens_[i - 2].named("constexpr"));
+            if (condition || (before.is(";") && open > 0)) {
+                write(token, '_');
+            }
+        }
+    }
+
     /// `i < n && v[i] > -1` and `a < b || c > (d)`: the grammar takes `i<n && v[i]>` for a template and
     /// its arguments. With `>`, which has the same precedence, it reads two comparisons. The converter
     /// takes the operator from the program, where it is still `<`.
@@ -262,7 +285,8 @@ std::optional<std::string> GrammarGaps::fill(std::string_view source) {
     const bool comparisons = has("<") && has(">") && (has("&&") || has("||") || has("and") || has("or"));
     const bool templates = has("template");
     const bool constants = has("new") && has("const");
-    if (!enums && !packs && !values && !comparisons && !templates && !constants) {
+    const bool casts = has("signed") || has("long") || has("short");
+    if (!enums && !packs && !values && !comparisons && !templates && !constants && !casts) {
         return std::nullopt;
     }
     Filler filler(source);
@@ -284,6 +308,9 @@ std::optional<std::string> GrammarGaps::fill(std::string_view source) {
     }
     if (constants) {
         filler.new_constants();
+    }
+    if (casts) {
+        filler.sized_casts();
     }
     return filler.take();
 }

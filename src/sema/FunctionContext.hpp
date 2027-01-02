@@ -52,9 +52,14 @@ struct FunctionContext {
         std::uint32_t offset = 0;
         /// Its type.
         TypeRef type = 0;
+        /// It only exists if all of these flags of the frame are set: see OptionalPart. Each one is inside
+        /// the next one, and only means something if that one is set.
+        std::vector<std::uint32_t> flags;
     };
     /// Pending temporaries of the current full-expression.
     std::vector<Temporary> temporaries;
+    /// The first frame cells of those that were destroyed at the end of theirs: see BRelease.
+    std::vector<std::uint32_t> released;
 
     /// The arguments being bound are only for deducing a class (`Guard g([] { ... });`): they are bound again later.
     bool deducing = false;

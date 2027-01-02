@@ -11,10 +11,12 @@
 #include "sema/LvalueCloner.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
+#include "sema/StatementBinder.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
 #include "support/NameSuggester.hpp"
 #include "support/Overloaded.hpp"
+#include "support/Trial.hpp"
 
 #include <algorithm>
 #include <map>
@@ -169,7 +171,7 @@ bool InitializerBinder::initialize_from(BExprPtr target, TypeRef type, BExprPtr 
     if (types.is_record(type)) {
         std::vector<BExprPtr> args;
         args.push_back(std::move(value));
-        return construct(std::move(target), type, std::move(args), range, out);
+        return construct(std::move(target), type, std::move(args), range, out, Written::Copy);
     }
     auto converted = ctx_.expressions->convert_to(ctx_.expressions->to_rvalue(std::move(value)), type);
     if (!converted) {
@@ -292,6 +294,43 @@ std::optional<TypeRef> InitializerBinder::initializer_list_constructor(TypeRef t
     return std::nullopt;
 }
 
+bool InitializerBinder::elements_convert(const ast::InitList& list, TypeRef element) const {
+    std::size_t accepted = std::variant_npos;  // the kind of literal of the last one that was tried
+    for (const ast::Expr& item : list.elements) {
+        if (const auto* const inner = std::get_if<ast::InitList>(&item.node)) {
+            if (ctx_.overloads->braced_rank(*inner, element) == ConversionRank::None) {
+                return false;
+            }
+            continue;
+        }
+        if (item.node.index() == accepted) {
+            continue;
+        }
+        const std::size_t mark = ctx_.fn->temporaries.size();
+        const bool deducing = std::exchange(ctx_.fn->deducing, true);
+        BExprPtr bound;
+        {
+            const detail::Trial trial(ctx_.sink);  // only its type matters now: it is bound again as an element
+            bound = ctx_.expressions->bind(item);
+        }
+        ctx_.fn->deducing = deducing;
+        ctx_.statements->drop_temporaries(mark);
+        if (!bound) {
+            return true;  // as an element, it will say what is wrong
+        }
+        if (ctx_.overloads->rank(*bound, element) == ConversionRank::None) {
+            return false;
+        }
+        if (std::holds_alternative<ast::IntLiteral>(item.node) ||
+            std::holds_alternative<ast::FloatLiteral>(item.node) ||
+            std::holds_alternative<ast::CharLiteral>(item.node) ||
+            std::holds_alternative<ast::StringLiteral>(item.node)) {
+            accepted = item.node.index();
+        }
+    }
+    return true;
+}
+
 bool InitializerBinder::initialize_initializer_list(BExprPtr target, TypeRef type, TypeRef element_type,
                                                     const ast::InitList& list, SourceRange range,
                                                     std::vector<BStmt>& out) {
@@ -322,7 +361,8 @@ bool InitializerBinder::initialize_initializer_list(BExprPtr target, TypeRef typ
             return false;
         }
         if (needs_destruction(array)) {
-            ctx_.fn->temporaries.push_back(FunctionContext::Temporary{slot.offset, array});
+            ctx_.fn->temporaries.push_back(FunctionContext::Temporary{slot.offset, array, {}});
+            out.push_back(stmt(range, BReady{slot.offset}));
         }
         address = ExpressionBinder::make(first->type, false, range, BAddressOf{element(*elements, 0)});
     }
@@ -471,7 +511,8 @@ bool InitializerBinder::initialize_list(BExprPtr target, TypeRef type, const ast
                 has_default =
                     has_default || ctx_.overloads->defaults(Callee{false, id}) == ctx_.functions[id].params.size();
             }
-            if (!items.empty() || !has_default) {
+            const auto element = initializer_list_element(*list_type);
+            if (items.empty() ? !has_default : !element || elements_convert(list, *element)) {
                 auto object = ctx_.expressions->list_temporary(*list_type, list, range);
                 if (!object) {
                     return false;
@@ -578,8 +619,13 @@ bool InitializerBinder::initialize_members(const BExpr& target, TypeRef type, co
     return true;
 }
 
+bool InitializerBinder::zeroes_first(std::uint32_t constructor) const {
+    const FunctionInfo& fn = ctx_.functions[constructor];
+    return fn.params.empty() && fn.decl != nullptr && fn.decl->is_defaulted;
+}
+
 bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BExprPtr> args, SourceRange range,
-                                  std::vector<BStmt>& out) {
+                                  std::vector<BStmt>& out, Written how) {
     TypeTable& types = ctx_.types;
     if (!types.is_record(type)) {
         if (args.empty()) {
@@ -654,6 +700,15 @@ bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BEx
     for (const Callee& c : ctx_.templates->constructor_candidates(record, args, range)) {
         ctors.push_back(c);
     }
+    if (how == Written::Copy && !copy_source) {
+        const auto asks = [&](const Callee& c) { return ctx_.functions[c.id].is_explicit; };
+        const bool explicit_ones = std::ranges::any_of(ctors, asks);
+        std::erase_if(ctors, asks);
+        if (explicit_ones && ctx_.overloads->rank(*args.front(), type) == ConversionRank::None) {
+            ctx_.report(DiagnosticFactory::cannot_convert(range, types.name(args.front()->type), info.name));
+            return false;
+        }
+    }
     if (args.empty()) {
         bool has_default = false;
         for (const std::uint32_t id : info.constructors) {
@@ -679,6 +734,9 @@ bool InitializerBinder::construct(BExprPtr target, TypeRef type, std::vector<BEx
         ctx_.report(DiagnosticFactory::inaccessible_member(
             range, info.name, info.name, fn.access == ast::Access::Private ? "private" : "protected"));
         return false;
+    }
+    if (how == Written::Value && zeroes_first(callee.id)) {
+        out.push_back(stmt(range, BZero{LvalueCloner::clone(*target), types.cells(type)}));
     }
     if (info.has_header) {
         out.push_back(stmt(range, BInitHeaders{LvalueCloner::clone(*target), record}));
@@ -749,14 +807,14 @@ bool InitializerBinder::default_initialize(BExprPtr target, TypeRef type, bool f
         return true;
     }
     const RecordInfo& info = types.record(type);
-    if (info.user_constructors) {
+    if (info.user_constructors && !info.plain_init) {
         if (fresh_local) {
             out.push_back(stmt(range, BUninit{LvalueCloner::clone(*target), types.cells(type)}));
         }
-        return construct(std::move(target), type, {}, range, out);
+        return construct(std::move(target), type, {}, range, out, Written::Default);
     }
     if (complete && info.is_abstract) {
-        return construct(std::move(target), type, {}, range, out);  // reports
+        return construct(std::move(target), type, {}, range, out, Written::Default);  // reports
     }
     if (fresh_local) {
         out.push_back(stmt(range, BUninit{LvalueCloner::clone(*target), types.cells(type)}));
@@ -865,9 +923,17 @@ bool InitializerBinder::bind_reference_to(BExprPtr slot, TypeRef reference_type,
     }
     BExprPtr object;
     if (types.is_record(ref.target)) {
-        if (value->type != ref.target) {
-            ctx_.report(DiagnosticFactory::cannot_convert(range, types.name(value->type), types.name(ref.target)));
-            return false;
+        if (value->type != ref.target) {  // what an implicit conversion makes of it
+            if (ctx_.overloads->rank(*value, ref.target) == ConversionRank::None) {
+                ctx_.report(DiagnosticFactory::cannot_convert(range, types.name(value->type), types.name(ref.target)));
+                return false;
+            }
+            std::vector<BExprPtr> one;
+            one.push_back(std::move(value));
+            value = ctx_.expressions->construct_temporary(ref.target, std::move(one), range);
+            if (!value) {
+                return false;
+            }
         }
         object = std::move(value);  // a temporary record (e.g. a call result)
     } else {
@@ -892,7 +958,7 @@ bool InitializerBinder::trivial_default_initialization(TypeRef type) const {
         return true;
     }
     const RecordInfo& info = types.record(type);
-    if (info.user_constructors) {
+    if (info.user_constructors && !info.plain_init) {
         return false;
     }
     for (const BaseInfo& base : info.bases) {
@@ -939,7 +1005,7 @@ void InitializerBinder::destroy(BExprPtr target, TypeRef type, std::vector<BStmt
     out.push_back(stmt(range, BExprStmt{std::move(*call)}));
 }
 
-bool InitializerBinder::construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>& out,
+bool InitializerBinder::construct_members(std::uint32_t record, const ast::FunctionDecl* decl, std::vector<BStmt>*& out,
                                           Inherited* inherited) {
     TypeTable& types = ctx_.types;
     const SourceRange range = decl != nullptr ? decl->range : SourceRange{};
@@ -995,6 +1061,24 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
         return args;
     };
 
+    const auto default_is_written_by_compiler = [&](const RecordInfo& base) {
+        return !base.user_constructors ||
+               std::ranges::any_of(base.constructors, [&](std::uint32_t id) { return zeroes_first(id); });
+    };
+    // `object` is complete: its temporaries end, and if an exception leaves what follows, it is destroyed.
+    const auto built = [&](BExprPtr object) {
+        for (BStmt& cleanup : ctx_.statements->release_temporaries(0)) {
+            out->push_back(std::move(cleanup));
+        }
+        const TypeRef type = object->type;
+        if (!needs_destruction(type) || (types.is_record(type) && !types.record(type).virtual_base_offsets.empty())) {
+            return;
+        }
+        BBlock rest;
+        destroy(std::move(object), type, rest.unwind);
+        out->push_back(stmt(range, std::move(rest)));
+        out = &std::get<BBlock>(out->back().node).statements;
+    };
     const RecordInfo info = types.record_at(record);  // copy: binding may add types
     // `A() : A(0) {}` delegates the whole construction to another constructor.
     const auto delegation =
@@ -1013,7 +1097,10 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
         if (!args) {
             return false;
         }
-        return construct_base(std::move(self), record, std::move(*args), init.range, out);
+        auto object = LvalueCloner::clone(*self);
+        const bool delegated = construct_base(std::move(self), record, std::move(*args), init.range, *out);
+        built(std::move(object));
+        return delegated;
     }
     bool ok = true;
     for (const BaseInfo& base : info.bases) {
@@ -1022,9 +1109,10 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
         if (base.is_virtual) {
             continue;  // constructed with the complete object
         }
+        auto object = LvalueCloner::clone(*slot);
         const RecordInfo& base_info = types.record_at(base.record);
         if (inherited != nullptr && ctx_.functions[inherited->constructor].record == base.record) {
-            ok = construct_base(std::move(slot), base.record, std::move(inherited->args), range, out,
+            ok = construct_base(std::move(slot), base.record, std::move(inherited->args), range, *out,
                                 inherited->constructor) &&
                  ok;
         } else if (init != nullptr) {
@@ -1033,26 +1121,30 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
                 ok = false;
                 continue;
             }
-            if (!base_info.user_constructors && args->empty()) {
-                ok = default_initialize(std::move(slot), base.type, false, init->range, out, false) && ok;
-                continue;
+            if (args->empty() && base_info.virtual_base_offsets.empty() && default_is_written_by_compiler(base_info)) {
+                out->push_back(stmt(init->range, BZero{LvalueCloner::clone(*slot), types.cells(base.type)}));
             }
-            ok = construct_base(std::move(slot), base.record, std::move(*args), init->range, out) && ok;
+            ok = (!base_info.user_constructors && args->empty()
+                      ? default_initialize(std::move(slot), base.type, false, init->range, *out, false)
+                      : construct_base(std::move(slot), base.record, std::move(*args), init->range, *out)) &&
+                 ok;
         } else if (base_info.user_constructors) {
-            ok = construct_base(std::move(slot), base.record, {}, range, out) && ok;
+            ok = construct_base(std::move(slot), base.record, {}, range, *out) && ok;
         } else {
-            ok = default_initialize(std::move(slot), base.type, false, range, out, false) && ok;
+            ok = default_initialize(std::move(slot), base.type, false, range, *out, false) && ok;
         }
+        built(std::move(object));
     }
     // The bases are built: from here (members, body) the object is of this
     // class, and virtual calls reach this class's overriders ([class.cdtor]).
     // Not with virtual bases, whose place depends on the complete object.
     if (info.has_header && info.virtual_base_offsets.empty()) {
-        out.push_back(stmt(range, BInitHeaders{LvalueCloner::clone(*self), record, true}));
+        out->push_back(stmt(range, BInitHeaders{LvalueCloner::clone(*self), record, true}));
     }
     for (const FieldInfo& field : info.fields) {
         const ast::MemberInit* init = take([&](const ast::MemberInit* i) { return i->name == field.name; });
         auto slot = field_of(*self, field);
+        auto object = LvalueCloner::clone(*slot);
         if (init != nullptr) {
             auto args = bind_args(*init);
             if (!args) {
@@ -1061,33 +1153,34 @@ bool InitializerBinder::construct_members(std::uint32_t record, const ast::Funct
             }
             if (field.reference) {
                 if (args->size() != 1) {
-                    ok = bind_reference_member(std::move(slot), field, nullptr, init->range, out);
+                    ok = bind_reference_member(std::move(slot), field, nullptr, init->range, *out);
                 } else if (!args->front()->lvalue ||
                            (args->front()->expiring && types.info(*field.reference).count != 1)) {
                     // [class.base.init]: the temporary would end before the object.
                     ctx_.report(DiagnosticFactory::reference_needs_lvalue(init->range, types.name(*field.reference)));
                     ok = false;
                 } else {
-                    ok = bind_reference_to(std::move(slot), *field.reference, std::move(args->front()), out) && ok;
+                    ok = bind_reference_to(std::move(slot), *field.reference, std::move(args->front()), *out) && ok;
                 }
             } else if (types.is_record(field.type)) {
-                ok = construct(std::move(slot), field.type, std::move(*args), init->range, out) && ok;
+                ok = construct(std::move(slot), field.type, std::move(*args), init->range, *out) && ok;
             } else if (args->size() == 1) {
-                ok = initialize_from(std::move(slot), field.type, std::move(args->front()), out) && ok;
+                ok = initialize_from(std::move(slot), field.type, std::move(args->front()), *out) && ok;
             } else if (args->empty()) {
-                out.push_back(
+                out->push_back(
                     stmt(init->range, BZero{std::move(slot), std::max<std::uint32_t>(1, types.cells(field.type))}));
             } else {
                 ctx_.report(DiagnosticFactory::too_many_initializers(init->range, 1, args->size()));
                 ok = false;
             }
         } else if (field.default_init != nullptr) {
-            ok = initialize_default(std::move(slot), *self, field, out) && ok;
+            ok = initialize_default(std::move(slot), *self, field, *out) && ok;
         } else if (field.reference) {
-            ok = bind_reference_member(std::move(slot), field, nullptr, range, out);
+            ok = bind_reference_member(std::move(slot), field, nullptr, range, *out);
         } else if (types.is_record(field.type) || types.is_array(field.type)) {
-            ok = default_initialize(std::move(slot), field.type, false, range, out) && ok;
+            ok = default_initialize(std::move(slot), field.type, false, range, *out) && ok;
         }
+        built(std::move(object));
     }
     for (const ast::MemberInit* init : unused) {
         ctx_.report(DiagnosticFactory::no_member(init->range, info.name, init->name, std::nullopt));

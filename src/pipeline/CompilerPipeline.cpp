@@ -45,7 +45,7 @@ CompilerOutput CompilerPipeline::compile(std::string_view source) const {
 
     std::vector<const ast::TranslationUnit*> parts{&prelude.unit};
     thread_local std::map<std::size_t, parse::ParseResult> library_parts;  // each one the first time that it is needed
-    for (const std::size_t part : library::LibraryParts::needed_by(prepared.text)) {
+    for (const std::size_t part : library::LibraryParts::needed_by(prepared.text, options_.standard)) {
         auto found = library_parts.find(part);
         if (found == library_parts.end()) {
             found = library_parts.emplace(part, parser.parse(library::LibraryParts::all()[part].source)).first;

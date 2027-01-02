@@ -128,8 +128,6 @@ enum class Feature : std::uint8_t {
     UsingEnum,                  ///< C++20: `using enum Color;`
     TemplateLambdas,            ///< C++20: `[]<class T>(T x) { ... }`
     Constinit,                  ///< C++20: `constinit int cows = 4;`
-    IfConsteval,                ///< C++23: `if consteval { ... }`
-    ExplicitObject,             ///< C++23: `int get(this const Box& self)`
 
     Count  // must stay last
 };

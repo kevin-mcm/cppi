@@ -80,7 +80,7 @@ struct TypeMeta {
     std::string name;  ///< "int", "Point", "int*"...
     /// Size in cells.
     std::uint32_t cells = 1;
-    std::uint32_t element = 0;             ///< arrays: element type index
+    std::uint32_t element = 0;             ///< arrays, containers of the library: element type index
     std::uint32_t count = 0;               ///< arrays
     std::vector<std::string> enumerators;  ///< enums (value = position, or see enum_values)
     /// Value of each enumerator, parallel to `enumerators`.

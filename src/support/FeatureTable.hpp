@@ -96,8 +96,6 @@ inline constexpr std::array<FeatureRow, kFeatureCount> kFeatureTable{{
     {Feature::UsingEnum, "using-enum", Standard::Cpp20},
     {Feature::TemplateLambdas, "template-lambdas", Standard::Cpp20},
     {Feature::Constinit, "constinit", Standard::Cpp20},
-    {Feature::IfConsteval, "if-consteval", Standard::Cpp23},
-    {Feature::ExplicitObject, "explicit-object", Standard::Cpp23},
 }};
 
 /// True if row i describes Feature i, for every row.

@@ -120,6 +120,8 @@ private:
     void intrinsic(const Instruction& ins);
     /// Pops a pointer and reads the C string there; nullopt if it is not valid, once reported.
     [[nodiscard]] std::optional<std::string> pop_string();
+    /// The `length` characters at `from`, or nullopt after a fault.
+    [[nodiscard]] std::optional<std::string> letters(std::int64_t from, std::int64_t length);
     /// Appends `text` to the output and notifies the observer.
     void write(std::string_view text);
     /// Calls player function `function` with `argc` arguments from the stack.
@@ -285,6 +287,8 @@ private:
     [[nodiscard]] Threads& threads();
     /// What a program without threads does not need, after the instruction `executed`.
     void after_step(std::size_t executed);
+    /// Runs the part of the library that copies texts and writes and reads numbers.
+    void text_intrinsic(sema::Intrinsic which);
     /// Runs the part of the library that handles threads, locks and time.
     void thread_intrinsic(sema::Intrinsic which);
     /// Starts or stops taking turns and looking for data races.

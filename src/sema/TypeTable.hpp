@@ -135,6 +135,8 @@ public:
     [[nodiscard]] bool is_error(TypeRef t) const { return kind(t) == TypeKind::Error; }
     /// True for `void`.
     [[nodiscard]] bool is_void(TypeRef t) const { return kind(t) == TypeKind::Void; }
+    /// `void*`, a pointer to who knows what: nothing can be read through it.
+    [[nodiscard]] bool is_void_pointer(TypeRef t) const { return is_pointer(t) && is_void(info(t).target); }
     /// True for enumerations.
     [[nodiscard]] bool is_enum(TypeRef t) const { return kind(t) == TypeKind::Enum; }
     /// True for `enum class` types.

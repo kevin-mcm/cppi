@@ -185,8 +185,6 @@ constexpr MessageEntry kFeatures[] = {
     {"using-enum", "using enum"},
     {"template-lambdas", "lambdas with template parameters"},
     {"constinit", "constinit"},
-    {"if-consteval", "if consteval"},
-    {"explicit-object", "the object as a parameter (this Self& self)"},
 };
 
 constexpr MessageEntry kUi[] = {

@@ -68,7 +68,7 @@ bool TemplateEngine::specialize(Symbol* symbol, const ast::TemplateDecl& decl,
     if (!written) {
         return false;
     }
-    const auto args = complete_args(t, std::move(*written));
+    const auto args = complete_args(t, std::move(*written), range);
     if (!args) {
         ctx_.report(DiagnosticFactory::template_deduction(range, name));
         return false;
@@ -188,7 +188,7 @@ std::optional<std::uint32_t> TemplateEngine::owner_template(std::uint32_t id, co
             templates_[candidate], own,
             [&]() -> std::optional<std::vector<TypeRef>> {
                 auto flat = written_args(templates_[id], *args);
-                return flat ? complete_args(templates_[id], std::move(*flat)) : std::nullopt;
+                return flat ? complete_args(templates_[id], std::move(*flat), {}) : std::nullopt;
             },
             names);
     };
@@ -264,7 +264,7 @@ std::optional<std::vector<TypeRef>> TemplateEngine::pattern_args(std::uint32_t i
     }
     return in_template_scope(t, own, [&]() -> std::optional<std::vector<TypeRef>> {
         auto flat = written_args(templates_[t.primary], *pattern);
-        return flat ? complete_args(templates_[t.primary], std::move(*flat)) : std::nullopt;
+        return flat ? complete_args(templates_[t.primary], std::move(*flat), {}) : std::nullopt;
     });
 }
 
@@ -273,8 +273,8 @@ const std::vector<TypeRef>& TemplateEngine::invented(std::uint32_t id) {
     for (std::size_t i = t.invented.size(); i < t.params.size(); ++i) {
         TypeRef arg = 0;
         if (value_type(t, i) != nullptr) {
-            constexpr std::int64_t kUnlikely = -7'654'321;
-            arg = ctx_.types.template_value(TypeTable::kInt, kUnlikely - static_cast<std::int64_t>(i));
+            constexpr std::int64_t kUnlikely = 54'321;  // an array can have that size
+            arg = ctx_.types.template_value(TypeTable::kInt, kUnlikely + static_cast<std::int64_t>(i));
         } else {
             RecordInfo info;
             info.name = t.params[i];
@@ -345,17 +345,31 @@ bool TemplateEngine::template_more_specialized(std::uint32_t a, std::uint32_t b)
     if (!a_fits_b) {
         return false;
     }
-    // The same parameters: `T&` is for less than `T&&`, which takes anything.
-    const auto ends_in = [](const ast::Param& param, ast::DeclaratorKind kind) {
-        return !param.declarator.parts.empty() && param.declarator.parts.back().kind == kind;
+    // The same parameters: `const T&` is for less than `T&`, and this than `T&&`, which takes anything.
+    const auto closeness = [](const ast::Param& param) {  // 0: not a reference
+        const auto& parts = param.declarator.parts;
+        if (parts.empty() || (parts.back().kind != ast::DeclaratorKind::Reference &&
+                              parts.back().kind != ast::DeclaratorKind::RvalueReference)) {
+            return 0;
+        }
+        const bool pointer = parts.size() > 1 && parts[parts.size() - 2].kind == ast::DeclaratorKind::Pointer;
+        const bool is_const = pointer ? parts[parts.size() - 2].is_const : param.type.is_const;
+        return (parts.back().kind == ast::DeclaratorKind::Reference ? 3 : 1) + (is_const ? 1 : 0);
     };
     const std::vector<ast::Param>& first = function_decl(templates_[a]).params;
     const std::vector<ast::Param>& second = function_decl(templates_[b]).params;
+    bool a_closer = false;
+    bool b_closer = false;
     for (std::size_t i = 0; i < std::min(first.size(), second.size()); ++i) {
-        if (ends_in(first[i], ast::DeclaratorKind::Reference) &&
-            ends_in(second[i], ast::DeclaratorKind::RvalueReference)) {
-            return true;
+        const int one = closeness(first[i]);
+        const int other = closeness(second[i]);
+        if (one != 0 && other != 0) {
+            a_closer = a_closer || one > other;
+            b_closer = b_closer || one < other;
         }
+    }
+    if (a_closer != b_closer) {
+        return a_closer;
     }
     if (templates_[a].variadic() != templates_[b].variadic()) {
         return !templates_[a].variadic();

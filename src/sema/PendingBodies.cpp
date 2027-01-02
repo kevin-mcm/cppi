@@ -7,6 +7,7 @@
 #include "sema/PendingBodies.hpp"
 
 #include "sema/AnalysisContext.hpp"
+#include "sema/Nesting.hpp"
 
 #include <algorithm>
 #include <utility>
@@ -24,9 +25,20 @@ void PendingBodies::use(std::uint32_t function, SourceRange range) {
         return;
     }
     enqueue(function, range);
-    if (!binding_) {
+    if (!binding_ && awaited_.empty()) {
         bind_queued(0);
     }
+}
+
+void PendingBodies::class_defined(std::uint32_t record) {
+    if (awaited_.erase(record) != 0 && awaited_.empty() && !binding_) {
+        bind_queued(0);
+    }
+}
+
+void PendingBodies::finish() {
+    awaited_.clear();
+    bind_queued(0);
 }
 
 void PendingBodies::define(std::uint32_t function) {
@@ -43,6 +55,27 @@ void PendingBodies::define(std::uint32_t function) {
     ctx_.sink.resume_mute(muted);
 }
 
+void PendingBodies::deduce(std::uint32_t function, SourceRange range) {
+    const auto found = waiting_.find(function);
+    if (!ctx_.functions[function].return_pending || found == waiting_.end() || ctx_.gave_up()) {
+        return;  // known, or its body is being bound and calls itself
+    }
+    const Nesting nesting(ctx_);
+    const Bind bind = found->second;
+    waiting_.erase(found);
+    const std::size_t errors = ctx_.sink.dropped_errors();
+    bind(site_of(range));
+    if (ctx_.sink.muted() && ctx_.sink.dropped_errors() != errors) {
+        ctx_.functions[function].return_pending = true;
+        waiting_.insert_or_assign(function, bind);
+    }
+}
+
+PendingBodies::Site PendingBodies::site_of(SourceRange range) const {
+    return ctx_.library_depth > 0 ? Site{ctx_.library_site, ctx_.library_entry, ctx_.library_user}
+                                  : Site{range, {}, ctx_.player_function()};
+}
+
 void PendingBodies::enqueue(std::uint32_t function, SourceRange range) {
     if (auto tried = trial_uses_.extract(function)) {
         for (const TrialUse& use : tried.mapped()) {
@@ -54,9 +87,7 @@ void PendingBodies::enqueue(std::uint32_t function, SourceRange range) {
     }
     Use use;
     use.function = function;
-    // Inside the library, the use that matters is the player's.
-    use.site = ctx_.library_depth > 0 ? Site{ctx_.library_site, ctx_.library_entry, ctx_.library_user}
-                                      : Site{range, {}, ctx_.player_function()};
+    use.site = site_of(range);
     use.implicit_site = ctx_.implicit_site;
     use.depth = depth_ + 1;
     queue_.push_back(std::move(use));

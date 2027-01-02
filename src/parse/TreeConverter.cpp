@@ -1067,7 +1067,7 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_node(TSNode type) const
     ast::TypeSpec spec;
     spec.range = range_of(type);
     const std::string_view kind = kind_of(type);
-    if (kind == "primitive_type" || kind == "type_identifier") {
+    if (kind == "primitive_type" || kind == "type_identifier" || kind == "identifier") {
         spec.name = std::string(text(type));
         return spec;
     }
@@ -1110,7 +1110,7 @@ std::optional<ast::TypeSpec> TreeConverter::convert_type_node(TSNode type) const
         const auto named = first_named_child(type);
         return named ? convert_type_node(*named) : std::nullopt;
     }
-    if (kind == "template_type") {
+    if (kind == "template_type" || kind == "template_function") {
         const TSNode name = field(type, "name");
         auto args = convert_template_args(field(type, "arguments"));
         if (ts_node_is_null(name) || !args) {
@@ -1637,6 +1637,11 @@ std::optional<ast::FunctionDecl> TreeConverter::convert_function_decl(TSNode nod
         return std::nullopt;
     }
     fn.return_type = std::move(*ret);
+    if (fn.return_type.is_constexpr) {  // the function is, and not what it returns: `constexpr int& front()`
+        fn.return_type.is_const = std::ranges::any_of(named_children(node), [&](TSNode child) {
+            return kind_of(child) == "type_qualifier" && text(child) == "const";
+        });
+    }
     fn.is_static = fn.return_type.is_static;
     fn.is_virtual = has_child_kind(node, "virtual");
 
@@ -1879,11 +1884,19 @@ std::optional<std::vector<ast::TypeDesc>> TreeConverter::convert_template_args(T
             expands = names_in(child);
         }
         if (kind_of(child) != "type_descriptor") {
-            // A non-type template argument: `3`, `N + 1` (a plain name such as `N`
-            // is a type_descriptor; analysis tells a constant from a type).
+            // A non-type template argument: `3`, `N + 1`. A name such as `N` mostly is a
+            // type_descriptor, but not always: analysis tells a constant from a type.
             ast::TypeDesc value;
+            auto expr = std::make_shared<ast::Expr>(convert_expr(child));
+            const std::string_view kind = kind_of(child);
+            const bool is_name = kind == "identifier" || kind == "qualified_identifier" || kind == "template_function";
+            if (auto named = is_name ? convert_type_node(child) : std::nullopt) {
+                value.spec = std::move(*named);
+                value.value_reading = std::move(expr);
+            } else {
+                value.value = std::move(expr);
+            }
             value.spec.range = range_of(child);
-            value.value = std::make_shared<ast::Expr>(convert_expr(child));
             value.expands = std::move(expands);
             args.push_back(std::move(value));
             continue;
@@ -2670,12 +2683,19 @@ ast::Expr TreeConverter::convert_call(TSNode node) const {
     call.callee_range = range_of(callee);
     call.args = std::move(*args);
 
-    if (kind == "identifier") {
-        call.callee = std::string(text(callee));
+    const std::string_view word = text(callee);
+    const bool sized = word == "short" || word == "long" || word == "unsigned" || word == "signed";  // `short(x)`
+    if (kind == "identifier" && !sized) {
+        call.callee = std::string(word);
         return {range, std::move(call)};
     }
-    if (kind == "primitive_type" || kind == "sized_type_specifier") {
-        // Functional cast: `int(x)`.
+    if (kind == "primitive_type" || kind == "sized_type_specifier" || sized) {
+        // Functional cast: `int(x)`. `int()` is `int(0)`.
+        if (call.args.empty()) {
+            ast::IntLiteral zero;
+            zero.text = "0";
+            call.args.push_back({range, std::move(zero)});
+        }
         if (call.args.size() != 1) {
             return unsupported_expr(node);
         }
@@ -2705,17 +2725,20 @@ ast::Expr TreeConverter::convert_call(TSNode node) const {
             return unsupported_expr(node);
         }
         const auto spelling = text(fname);
-        if (call.scope.empty() && (spelling == "static_cast" || spelling == "dynamic_cast")) {
+        if (call.scope.empty() &&
+            (spelling == "static_cast" || spelling == "dynamic_cast" || spelling == "const_cast")) {
             if (targs->size() != 1 || call.args.size() != 1) {
                 return unsupported_expr(node);
             }
             ast::CastExpr cast;
-            cast.kind = spelling == "static_cast" ? ast::CastKind::Static : ast::CastKind::Dynamic;
+            cast.kind = spelling == "static_cast"    ? ast::CastKind::Static
+                        : spelling == "dynamic_cast" ? ast::CastKind::Dynamic
+                                                     : ast::CastKind::Const;
             cast.type = std::move(targs->front());
             cast.operand = std::make_unique<ast::Expr>(std::move(call.args.front()));
             return {range, std::move(cast)};
         }
-        if (spelling == "const_cast" || spelling == "reinterpret_cast") {
+        if (spelling == "reinterpret_cast") {
             return unsupported_expr(node);
         }
         call.callee = std::string(spelling);

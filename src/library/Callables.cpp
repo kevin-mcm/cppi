@@ -58,6 +58,7 @@ namespace std {
         typedef R result_type;
 
         __function() : __target(0) {}
+        __function(nullptr_t) : __target(0) {}
         template <class F>
         __function(F f) : __target(new __callable<F, R, Args...>(f)) {}
         __function(const __function<R, Args...>& other) : __target(other.__target ? other.__target->__clone() : 0) {}
@@ -89,6 +90,10 @@ namespace std {
     private:
         __callable_base<R, Args...>* __target;
     };
+    template <class R, class... Args>
+    bool operator==(const __function<R, Args...>& f, nullptr_t) { return !f; }
+    template <class R, class... Args>
+    bool operator!=(const __function<R, Args...>& f, nullptr_t) { return static_cast<bool>(f); }
     template <class T>
     class function;
 

@@ -24,6 +24,7 @@
 #include <cppi/SourceRange.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -99,6 +100,13 @@ private:
     void try_statement(const sema::BTry& t, SourceRange range);
     /// Runs the cleanups of the scopes above `down_to`, innermost first.
     void emit_cleanups(std::size_t down_to);
+    /// The temporary of the frame at `offset` exists from here on: an exception that passes before its
+    /// release() destroys it.
+    void ready(std::uint32_t offset);
+    /// Destroys a temporary at the end of its full-expression.
+    void release(const sema::BRelease& r);
+    /// Generates what runs when an exception passes, after the code of the function.
+    void pads();
 
     // Expressions
     /// Generates `e` so that its value ends up on the stack.
@@ -202,6 +210,29 @@ private:
     };
     /// Open cleanup scopes, outermost first.
     std::vector<Scope> cleanups_;
+    /// What runs if an exception leaves a part of the function; then the exception goes on.
+    struct Pad {
+        std::uint32_t label = 0;  ///< where it begins
+        long depth = 0;           ///< operand-stack depth of that part
+        /// Statements run; null if the memory that `new` gave is freed.
+        const std::vector<sema::BStmt>* statements = nullptr;
+        /// `new T[n]`: the frame cell with the pointer. The one of a single object is on the operand stack.
+        std::optional<std::uint32_t> array;
+    };
+    /// Those of this function whose code is not written yet.
+    std::vector<Pad> pads_;
+    /// What destroys a temporary if an exception passes.
+    struct Guard {
+        std::uint32_t label = 0;  ///< of its pad
+        long depth = 0;           ///< see Pad::depth
+        bool released = false;    ///< its release() has been generated: the next time it is another pad
+    };
+    /// The temporaries of this function that exceptions destroy, by their first frame cell.
+    std::map<std::uint32_t, Guard> guards_;
+    /// BoundFunction::released, if there are exceptions.
+    std::set<std::uint32_t> released_;
+    /// Generating what an exception runs: the temporaries have pads of their own.
+    bool unwinding_ = false;
     bool exceptions_ = false;  ///< some reachable code throws: blocks register cleanup pads
     /// Enclosing loops and switches, outermost first.
     std::vector<BreakTarget> targets_;

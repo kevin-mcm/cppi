@@ -154,6 +154,8 @@ public:
     BExprPtr call_value(BExprPtr callee, std::span<const ast::Expr> written, SourceRange range,
                         SourceRange callee_range, bool invoked);
 
+    /// `T(args)`: a temporary of a class, a number converted to `T`, or zero without arguments.
+    [[nodiscard]] BExprPtr functional_cast(TypeRef type, std::vector<BExprPtr> args, SourceRange range);
     /// `Point(1, 2)`: a temporary object built by a constructor.
     [[nodiscard]] BExprPtr construct_temporary(TypeRef type, std::vector<BExprPtr> args, SourceRange range,
                                                bool named = false);
@@ -164,6 +166,9 @@ public:
 
     /// A pointer to free function `function` (its id + 1), as `twice` or `&twice`.
     BExprPtr function_pointer(std::uint32_t function, SourceRange range);
+    /// The value of `call`, to a function that returns `type`: what a reference refers to, and an object in a
+    /// temporary.
+    BExprPtr returned(BCall call, TypeRef type, SourceRange range);
     /// A call through the function pointer `target`.
     BExprPtr indirect_call(BExprPtr target, std::vector<BExprPtr> args, SourceRange range);
     /// `std::get<I>(t)` on a std::tuple or std::pair: element I; null if `c` is not that.
@@ -197,8 +202,15 @@ public:
     [[nodiscard]] static BExprPtr constant(TypeRef type, std::int64_t bits, SourceRange range) {
         return make(type, false, range, BConst{bits});
     }
+    /// The static data member or the constant of a class that `member` is.
+    [[nodiscard]] BExprPtr static_value(const Symbol& member, const std::string& name, SourceRange range) const;
+    /// What `name` is where the program is now. Of a name that nobody declares, the function of C.
+    [[nodiscard]] Symbol* find(const std::string& name) const;
     /// The variable `symbol` names, checking access to static data members.
     [[nodiscard]] BExprPtr variable(const Symbol& symbol, const std::string& name, SourceRange range) const;
+    /// The frame slot of the object that `expr` creates: whoever receives it can keep it there.
+    /// @return nullopt if `expr` creates none, or if it is a value.
+    [[nodiscard]] static std::optional<std::uint32_t> object_slot(const BExpr& expr);
     /// A static data member of `record` (or of a base), or nullptr.
     [[nodiscard]] Symbol* static_member(std::uint32_t record, std::string_view name) const;
 
@@ -216,6 +228,8 @@ private:
     BExprPtr from_symbol(Symbol& found, const std::string& name, SourceRange range, Use use);
     /// A call expression: free function, host function, constructor, function object...
     BExprPtr call(const ast::CallExpr& call, SourceRange range);
+    /// A call to the member template that `c` names, of the class `record`.
+    BExprPtr call_member_template(const ast::CallExpr& c, std::uint32_t record, SourceRange range);
     /// `object.f(args)` / `pointer->f(args)`.
     BExprPtr method_call(const ast::CallExpr& call, const ast::MemberExpr& callee, SourceRange range);
     /// A unary operator (built-in or overloaded).
@@ -266,6 +280,8 @@ private:
     /// `static_cast<type>(object)` for a reference: the same object, as its class, a base or a class
     /// derived from it. Nullptr, with `object` as it was, for any other type: it is converted.
     BExprPtr cast_to_reference(BExprPtr& object, TypeRef type, SourceRange range);
+    /// `const_cast<type>(expr)`: the same object, which can be changed or not as `type` says.
+    BExprPtr const_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range);
     /// `dynamic_cast<type>(expr)`: null, or std::bad_cast for a reference, if the object is not of that class.
     BExprPtr dynamic_cast_to(TypeRef type, const ast::Expr& expr, SourceRange range);
     /// `sizeof`.

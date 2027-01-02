@@ -39,7 +39,7 @@ src/support/    ← shared building blocks: HostRegistry, features, DiagnosticFa
 src/ast/        ← AST node types (plain data)
 src/parse/      ← the only module that knows about tree-sitter
 src/sema/       ← depends on the AST and the public API
-src/library/    ← the standard library prelude, as C++ source text
+src/library/    ← the standard library, as C++ source text: the prelude and its parts
 src/codegen/    ← depends on the bound tree
 src/vm/         ← depends on the bytecode and the public API
 ```
@@ -124,11 +124,13 @@ The parser does not fail on valid code that cannot run yet. Instead, it records 
 2. **Locked by the game** → "you haven't unlocked loops yet".
 3. **Not implemented yet in this version** → an honest message, distinct from a player error.
 
-## The standard library prelude
+## The standard library
 
-`std::vector`, `std::string`, `std::map`, smart pointers, `std::optional` and the algorithms are written in the cppi subset of C++ (`src/library/Prelude.cpp`) and compiled together with the player's code. The prelude is parsed once per thread and bound under a `LibraryScope`: its features are never gated (a C++98 level can use `std::vector` even though the vector uses templates internally), and any error inside it is reported at the player's call site. A few operations that cannot be written in C++ (printing, index checks, starting a thread) are VM *intrinsics*. See [ADR 0008](adr/0008-standard-library-prelude.md).
+The library is written in the cppi subset of C++ and compiled together with the player's code. The prelude (`src/library/Prelude.cpp`: `std::cout`, `std::string`, `std::vector`, `std::pair`, the exceptions) goes with every program. The rest is in parts, a file for each topic (`Algorithms.cpp`, `Associative.cpp`, `Streams.cpp`...): `LibraryParts` adds to a program those whose names it uses, and the ones that these use, so a short program does not pay for what it does not name.
 
-Threads, locks, atomics and `<chrono>` are in a second part (`src/library/Concurrency.cpp`), which is parsed and bound only if the program names something of it.
+Each one is parsed once per thread and bound under a `LibraryScope`: its features are never gated (a C++98 level can use `std::vector` even though the vector uses templates internally), and any error inside it is reported at the player's call site. A few operations that cannot be written in C++ (printing, index checks, starting a thread) are VM *intrinsics*. See [ADR 0008](adr/0008-standard-library-prelude.md).
+
+`LibraryStandards` says in which standard each name appeared, `Headers` what each header brings, and `tests/unit/LibraryPartsTest.cpp` checks that every name of a part can be used alone.
 
 ## Memory model
 

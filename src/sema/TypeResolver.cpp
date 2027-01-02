@@ -6,6 +6,7 @@
 
 #include "sema/TypeResolver.hpp"
 
+#include "library/LibraryParts.hpp"
 #include "sema/ExpressionBinder.hpp"
 #include "sema/TemplateEngine.hpp"
 #include "support/DiagnosticFactory.hpp"
@@ -79,6 +80,9 @@ Symbol* TypeResolver::find(const std::vector<std::string>& scope, const ast::Typ
     Symbol* found = nullptr;
     if (scope_class == nullptr) {
         found = scope.empty() ? ctx_.symbols.lookup(name) : ctx_.symbols.lookup_qualified(scope, name);
+        if (found == nullptr && scope.size() == 1 && scope.front().empty() && library::LibraryParts::is_of_c(name)) {
+            found = ctx_.symbols.lookup_qualified({"std"}, name);  // `::toupper`
+        }
     } else {
         const auto type = resolve_spec(*scope_class);
         if (!type) {
@@ -196,7 +200,7 @@ std::optional<ResolvedType> TypeResolver::apply(ResolvedType base, const ast::De
     for (const auto& part : declarator.parts) {
         const bool reference =
             part.kind == ast::DeclaratorKind::Reference || part.kind == ast::DeclaratorKind::RvalueReference;
-        if (ctx_.types.is_reference(out.type) && !reference) {
+        if (ctx_.types.is_reference(out.type) && !reference && part.kind != ast::DeclaratorKind::Function) {
             ctx_.report(DiagnosticFactory::declaration_not_allowed(part.range, "pointer or array of references"));
             return std::nullopt;
         }

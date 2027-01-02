@@ -101,6 +101,8 @@ struct RecordInfo {
     bool complete = false;
     /// Declared by the standard library: messages do not name its fields.
     bool library = false;
+    /// The `value_type` of a class of the library: what a container has, for debuggers.
+    TypeRef element = 0;
     /// Declared `final`.
     bool is_final = false;
     bool nodiscard = false;  ///< `struct [[nodiscard]] Result`: a warning where one that a function returns is not used
@@ -125,8 +127,8 @@ struct RecordInfo {
     bool trivial_copy = true;
     /// Assignments are plain cell copies (no operator= runs anywhere inside).
     bool trivial_assign = true;
-    /// Creating one without an initializer does nothing: there is no constructor,
-    /// member initializer or header anywhere inside.
+    /// Creating one without an initializer does nothing: there is no constructor
+    /// (other than `A() = default;`), member initializer or header anywhere inside.
     bool plain_init = false;
 
     /// Has a header cell (it, or a base, declares virtual functions or has

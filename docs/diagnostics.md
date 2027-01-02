@@ -58,7 +58,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | E0228 | `assignment-in-condition` | — | *Warning*: `if (x = 1)`; probably `==` was meant. |
 | E0229 | `reference-needs-lvalue` | `type` | Binding a non-`const` reference to a temporary. |
 | E0230 | `unsupported-type` | `name` | A type (or use of a type) this version does not support yet. |
-| E0231 | `declaration-not-allowed` | `construct` | A declaration that cannot appear there (e.g. a static data member). |
+| E0231 | `declaration-not-allowed` | `construct` | A declaration that cannot appear there (e.g. a function inside another). |
 | E0232 | `no-default-constructor` | `class` | An object is created without arguments but the class has no default constructor. |
 | E0233 | `nothing-to-override` | `function` | `override` on a function that does not override a virtual one. |
 | E0234 | `template-deduction` | `function` | The template arguments cannot be deduced from the call. |
@@ -116,7 +116,7 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | `variadic-macros` | C++11 | | `lambda-copies-this` | C++17 |
 | `va-opt` | C++20 | | `class-template-deduction` | C++17 |
 | `elifdef` | C++23 | | `multidimensional-subscript` | C++23 |
-| `user-defined-literals` | C++11 | | `explicit-object` | C++23 |
+| `user-defined-literals` | C++11 | | `inherited-constructors` | C++11 |
 | `friends` | C++98 | | `attributes` | C++11 |
 | `static-locals` | C++98 | | `variable-templates` | C++14 |
 | `template-specialization` | C++98 | | `if-initializers` | C++17 |
@@ -125,10 +125,9 @@ A mistake in the code that a macro wrote is reported where the macro is used.
 | `variadic-templates` | C++11 | | `using-enum` | C++20 |
 | `decltype` | C++11 | | `template-lambdas` | C++20 |
 | `trailing-return-types` | C++11 | | `constinit` | C++20 |
-| `raw-strings` | C++11 | | `if-consteval` | C++23 |
-| `inherited-constructors` | C++11 | | | |
+| `raw-strings` | C++11 | | | |
 
-`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) is recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
+`concepts` also covers constrained template parameters (`template <Number T>`) and `auto` parameters of functions (`void f(auto x)`), which are C++20 abbreviated templates. `coroutines` (`co_return`) and `unions` are recognized but not implemented yet, and `modules` is only a key for now. `preprocessor` is every directive but `#include`, which only brings the macros of its header (`assert`, `INT_MAX`): the library is there without it.
 
 ## 4xx · Execution
 

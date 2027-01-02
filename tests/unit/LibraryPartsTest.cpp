@@ -22,9 +22,9 @@ using Topic = cppi::library::LibraryPart::Topic;
 namespace {
 
 /// The topics of the parts that a program gets.
-std::vector<Topic> parts_of(std::string_view program) {
+std::vector<Topic> parts_of(std::string_view program, Standard standard = Standard::Cpp23) {
     std::vector<Topic> topics;
-    for (const std::size_t index : LibraryParts::needed_by(program)) {
+    for (const std::size_t index : LibraryParts::needed_by(program, standard)) {
         topics.push_back(LibraryParts::all()[index].topic);
     }
     return topics;
@@ -58,6 +58,32 @@ TEST(LibraryParts, AMemberOfAnObjectIsNotAName) {
     EXPECT_EQ(parts_of("int f(auto... xs) { return g(xs...sort); }"), Topics{Topic::Algorithms});
 }
 
+TEST(LibraryParts, AManipulatorIsACommonWordAndCountsWhereItCanBeOne) {
+    const Topics streams{Topic::Texts, Topic::Streams};
+    EXPECT_EQ(parts_of("struct Node { Node* left; Node* right; }; int fixed = 1; int hex = left + right;"), Topics{});
+    EXPECT_EQ(parts_of("std::cout << std::left << 1;"), streams);
+    EXPECT_EQ(parts_of("using std::cout; cout <<hex << 1;"), streams);
+    EXPECT_EQ(parts_of("in >> ws;"), streams);
+    EXPECT_EQ(parts_of("using namespace std; int main() { cout << 1; auto m = fixed; }"), streams);
+}
+
+TEST(LibraryParts, AWordOfANewerStandardIsTheProgramsOwn) {
+    const std::string_view program = "using namespace std; void print(int x) { cout << x; } int main() { print(1); }";
+    EXPECT_EQ(parts_of(program, Standard::Cpp17), Topics{});
+    EXPECT_EQ(parts_of(program, Standard::Cpp23), (Topics{Topic::Iterators, Topic::Formats}));
+    EXPECT_EQ(parts_of("void print(int x) { std::cout << x; }"), Topics{});
+    EXPECT_EQ(parts_of("int main() { std::print(\"x\"); }", Standard::Cpp98),
+              (Topics{Topic::Iterators, Topic::Formats}));
+}
+
+TEST(LibraryParts, AMemberCalledWithSomethingCanBringAPart) {
+    const Topics streams{Topic::Texts, Topic::Streams};
+    EXPECT_EQ(parts_of("std::cout.width(5);"), streams);
+    EXPECT_EQ(parts_of("std::cout . precision ( 2 );"), streams);
+    EXPECT_EQ(parts_of("int area(const Box& b) { return b.width * b.width() + b.width ( ); }"), Topics{});
+    EXPECT_EQ(parts_of("int width(int x);"), Topics{});
+}
+
 TEST(LibraryParts, AWordInsideAnotherIsNotAName) {
     EXPECT_EQ(parts_of("int my_mutex_count = 0; int is_same_thing = 1;"), Topics{});
 }
@@ -74,8 +100,13 @@ TEST(LibraryParts, TheNamesOfAPartAreInOrderAndInNoOther) {
 
 TEST(LibraryParts, EachNameCanBeUsedAlone) {
     for (const auto& part : LibraryParts::all()) {
-        for (const std::string_view name : part.names) {
-            const bool space = name.ends_with("_literals") || name == "chrono" || name == "this_thread";
+        for (std::string_view name : part.names) {
+            if (name.starts_with('.') || name == "sv") {
+                continue;  // a member, or the end of a literal
+            }
+            name.remove_prefix(name.starts_with("<<") ? 2 : 0);
+            const bool space =
+                name.ends_with("_literals") || name == "chrono" || name == "numbers" || name == "this_thread";
             const std::string use = (space ? "using namespace std::" : "using std::") + std::string(name);
             EXPECT_EQ(
                 printed("namespace apart { " + use + "; } int main() { std::cout << 1; }", standard(Standard::Cpp23)),

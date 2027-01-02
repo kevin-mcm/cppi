@@ -18,6 +18,12 @@ namespace cppi::sema {
 
 namespace {
 
+/// True if the function `name` of the library gives a value to what it takes by reference: with a constant, the
+/// call is what is wrong, and not something inside the library.
+bool gives_values(std::string_view name) {
+    return name == "swap" || name == "exchange" || name == "advance" || name == "iter_swap";
+}
+
 /// `auto x` of a generic lambda deduces auto#k, as `T x` deduces T.
 ast::TypeSpec numbered(const ast::TypeSpec& spec, std::size_t& next_auto) {
     ast::TypeSpec named;
@@ -256,10 +262,15 @@ bool TemplateMatcher::parameters(const std::vector<ast::Param>& params, const st
         if (refers) {
             parts = parts.first(parts.size() - 1);
         }
-        if (parts.empty() && !(refers && table.is_reference(type))) {
-            spec.is_const = false;  // only between two references does it count
+        // That the whole is const does not count: between two references, it decides at the end.
+        actual.is_const = false;
+        std::vector<ast::DeclaratorPart> whole(parts.begin(), parts.end());
+        if (std::ranges::all_of(whole, [](const auto& part) { return part.kind == ast::DeclaratorKind::Array; })) {
+            spec.is_const = false;
+        } else {
+            whole.back().is_const = false;
         }
-        return match(spec, parts, actual, Mode::Exact);
+        return match(spec, whole, actual, Mode::Exact);
     };
     std::size_t next = 0;
     for (const ast::Param& param : params) {
@@ -340,8 +351,8 @@ bool TemplateMatcher::match(const ast::TypeSpec& spec, Qualified actual, Mode mo
         actual.is_const = false;
     }
     if (is_parameter(spec)) {
-        // `T& x` with something const: T is const. Not in the library, where that is a wrong call.
-        const bool keeps = actual.is_const && (mode == Mode::Exact || !t_.library);
+        // `T& x` with something const: T is const.
+        const bool keeps = actual.is_const && (mode == Mode::Exact || !t_.library || !gives_values(t_.name));
         return bind(spec.name, keeps ? ctx_.types.const_of(actual.type) : actual.type);
     }
     if (mode == Mode::Exact && actual.is_const) {

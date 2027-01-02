@@ -162,8 +162,9 @@ public:
     void define_body(std::uint32_t id, const ast::FunctionDecl* decl);
     /// Places `this`, the result slot and the parameters of `id` in the frame, and names them.
     [[nodiscard]] std::vector<ParamSlot> bind_parameters(std::uint32_t id);
-    /// What a constructor, destructor or implicit member function does before its written body.
-    void bind_members_part(const FunctionInfo& info, const ast::FunctionDecl* decl, std::vector<BStmt>& out);
+    /// What a constructor, destructor or implicit member function does before its written body, which goes
+    /// where `out` ends up.
+    void bind_members_part(const FunctionInfo& info, const ast::FunctionDecl* decl, std::vector<BStmt>*& out);
     /// Reports a path of `info` that returns nothing, unless its body `failed`; `main` returns 0.
     void check_returns(const FunctionInfo& info, bool failed, std::vector<BStmt>& out);
     /// True for `auto f() { ... }`: only the body says what it returns.

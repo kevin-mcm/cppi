@@ -11,8 +11,10 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <clocale>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <limits>
 #include <locale>
@@ -138,10 +140,41 @@ private:
     std::string c_;
 };
 
+std::string printed_by_c(double value, int precision, char style) {
+    std::array<char, 400> out{};
+    switch (style) {
+        case 'f': std::snprintf(out.data(), out.size(), "%.*f", precision, value); break;
+        case 'e': std::snprintf(out.data(), out.size(), "%.*e", precision, value); break;
+        default: std::snprintf(out.data(), out.size(), "%.*g", precision, value); break;
+    }
+    return out.data();
+}
+
 }  // namespace
 
 TEST(NumberFormat, LiteralsAndOutputMatchStdCout) {
     expect_literals_and_output();
+}
+
+TEST(NumberFormat, FormatWritesWhatPrintfWrites) {
+    const double infinity = std::numeric_limits<double>::infinity();
+    for (const double value : {0.0, -0.0, 1.0, 0.1, 2.5, 3.5, -9.995, 1e21, 1.23456789e-7, 123456789.125, infinity}) {
+        for (const char style : {'f', 'e', 'g'}) {
+            for (const int precision : {0, 1, 2, 6, 17}) {
+                EXPECT_EQ(NumberFormat::format(value, precision, style), printed_by_c(value, precision, style))
+                    << style << ' ' << precision;
+            }
+        }
+    }
+    EXPECT_EQ(NumberFormat::format(0.5, 1000, 'f'), NumberFormat::format(0.5, 60, 'f'));
+}
+
+TEST(NumberFormat, FormatWithoutPrecisionWritesTheShortestTextOfTheValue) {
+    EXPECT_EQ(NumberFormat::format(0.1, -1, 'g'), "0.1");
+    EXPECT_EQ(NumberFormat::format(1.0 / 3, -1, 'g'), "0.3333333333333333");
+    EXPECT_EQ(NumberFormat::format(123456789.0, -1, 'g'), "123456789");
+    EXPECT_EQ(NumberFormat::format(1e21, -1, 'g'), "1e+21");
+    EXPECT_EQ(NumberFormat::format(-2.0, -1, 'g'), "-2");
 }
 
 TEST(NumberFormat, MalformedOrOutOfRangeTextIsRejected) {

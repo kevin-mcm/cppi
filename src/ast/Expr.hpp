@@ -323,7 +323,7 @@ struct MemberExpr {
 
 /// `(T)x`, `static_cast<T>(x)` or `T(x)`.
 /// `List`: `T{...}`, direct-list-initialization (the operand is an InitList, C++11).
-enum class CastKind : std::uint8_t { CStyle, Static, Functional, List, Dynamic };
+enum class CastKind : std::uint8_t { CStyle, Static, Functional, List, Dynamic, Const };
 
 /// An explicit type conversion.
 struct CastExpr {

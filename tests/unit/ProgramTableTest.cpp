@@ -8,8 +8,10 @@
 
 using namespace cppi;
 using cppi_test::compile_error;
+using cppi_test::Faults;
 using cppi_test::Mistakes;
 using cppi_test::printed;
+using cppi_test::runtime_error;
 using cppi_test::Samples;
 using cppi_test::standard;
 
@@ -33,4 +35,8 @@ TEST_P(Samples, NeedTheirFeature) {
 
 TEST_P(Mistakes, AreFound) {
     EXPECT_EQ(compile_error(GetParam().source, standard(GetParam().standard)), GetParam().error);
+}
+
+TEST_P(Faults, StopTheProgram) {
+    EXPECT_EQ(runtime_error(GetParam().source, standard(GetParam().standard)).code, GetParam().error);
 }

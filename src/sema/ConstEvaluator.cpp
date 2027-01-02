@@ -72,27 +72,85 @@ std::optional<ConstEvaluator::Value> ConstEvaluator::convert(Value v, Conv conv)
     }
 }
 
+std::optional<ConstEvaluator::Value> ConstEvaluator::object(const BExpr& lvalue, Frame* frame) const {
+    const bool is_double = types_.kind(lvalue.type) == TypeKind::Double;
+    auto from_bits = [&](std::int64_t bits) {
+        return is_double ? Value{true, 0, std::bit_cast<double>(bits)} : Value{false, bits, 0};
+    };
+    if (const auto* var = std::get_if<BVar>(&lvalue.node); var != nullptr && var->constant) {
+        return from_bits(*var->constant);
+    }
+    if (const auto* temp = std::get_if<BTemp>(&lvalue.node)) {
+        return temp->init && temp->init_stmts.empty() ? eval(*temp->init, frame) : std::nullopt;
+    }
+    if (const auto* deref = std::get_if<BDeref>(&lvalue.node)) {
+        return referred(*deref->pointer, frame);
+    }
+    if (const auto* c = std::get_if<BConditional>(&lvalue.node)) {
+        const auto cond = eval(*c->condition, frame);
+        return cond ? object(cond->i != 0 ? *c->then_expr : *c->else_expr, frame) : std::nullopt;
+    }
+    if (frame != nullptr && interpreter_ != nullptr) {
+        if (const auto bits = interpreter_->load(lvalue, *frame)) {
+            return from_bits(*bits);
+        }
+    }
+    return std::nullopt;
+}
+
+std::optional<ConstEvaluator::Value> ConstEvaluator::referred(const BExpr& address, Frame* frame) const {
+    if (const auto* of = std::get_if<BAddressOf>(&address.node)) {
+        return object(*of->lvalue, frame);
+    }
+    if (const auto* c = std::get_if<BConditional>(&address.node)) {
+        const auto cond = eval(*c->condition, frame);
+        return cond ? referred(cond->i != 0 ? *c->then_expr : *c->else_expr, frame) : std::nullopt;
+    }
+    if (const auto* call = std::get_if<BCall>(&address.node)) {
+        return called(*call, types_.kind(types_.info(address.type).target) == TypeKind::Double, frame);
+    }
+    return std::nullopt;
+}
+
+std::optional<ConstEvaluator::Value> ConstEvaluator::called(const BCall& call, bool is_double, Frame* frame) const {
+    if (interpreter_ == nullptr || call.virtual_slot || call.result_temp || call.result_target || call.indirect) {
+        return std::nullopt;
+    }
+    std::vector<std::int64_t> args(call.args.size());
+    // The references last: they see what the other arguments change.
+    for (const bool references : {false, true}) {
+        for (std::size_t i = 0; i < args.size(); ++i) {
+            const BExpr& arg = *call.args[i];
+            if (types_.is_pointer(arg.type) != references) {
+                continue;
+            }
+            const auto v = references ? referred(arg, frame) : eval(arg, frame);
+            if (!v) {
+                return std::nullopt;
+            }
+            args[i] = v->is_double ? std::bit_cast<std::int64_t>(v->d) : v->i;
+        }
+    }
+    const auto bits = interpreter_->call(call.function, args);
+    if (!bits) {
+        return std::nullopt;
+    }
+    return is_double ? Value{true, 0, std::bit_cast<double>(*bits)} : Value{false, *bits, 0};
+}
+
 std::optional<ConstEvaluator::Value> ConstEvaluator::eval(const BExpr& expr, Frame* frame) const {
+    if (types_.is_pointer(expr.type)) {
+        return std::nullopt;
+    }
     const bool is_double = types_.kind(expr.type) == TypeKind::Double;
     if (const auto* c = std::get_if<BConst>(&expr.node)) {
-        if (types_.kind(expr.type) == TypeKind::Pointer) {
-            return std::nullopt;
-        }
         return is_double ? Value{true, 0, std::bit_cast<double>(c->bits)} : Value{false, c->bits, 0};
     }
     auto from_bits = [&](std::int64_t bits) {
         return is_double ? Value{true, 0, std::bit_cast<double>(bits)} : Value{false, bits, 0};
     };
     if (const auto* load = std::get_if<BLoad>(&expr.node)) {
-        if (const auto* var = std::get_if<BVar>(&load->lvalue->node); var != nullptr && var->constant) {
-            return from_bits(*var->constant);
-        }
-        if (frame != nullptr && interpreter_ != nullptr) {
-            if (auto bits = interpreter_->load(*load->lvalue, *frame)) {
-                return from_bits(*bits);
-            }
-        }
-        return std::nullopt;
+        return object(*load->lvalue, frame);
     }
     if (frame != nullptr && interpreter_ != nullptr) {
         // Expressions with effects, only inside a constexpr function being evaluated.
@@ -103,20 +161,7 @@ std::optional<ConstEvaluator::Value> ConstEvaluator::eval(const BExpr& expr, Fra
         }
     }
     if (const auto* call = std::get_if<BCall>(&expr.node)) {
-        if (interpreter_ == nullptr || call->virtual_slot || call->result_temp || call->result_target ||
-            call->indirect) {
-            return std::nullopt;
-        }
-        std::vector<std::int64_t> args;
-        for (const auto& a : call->args) {
-            auto v = eval(*a, frame);
-            if (!v) {
-                return std::nullopt;
-            }
-            args.push_back(v->is_double ? std::bit_cast<std::int64_t>(v->d) : v->i);
-        }
-        auto bits = interpreter_->call(call->function, args);
-        return bits ? std::optional<Value>(from_bits(*bits)) : std::nullopt;
+        return called(*call, is_double, frame);
     }
     if (const auto* conv = std::get_if<BConvert>(&expr.node)) {
         auto v = eval(*conv->operand, frame);

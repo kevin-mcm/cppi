@@ -169,7 +169,7 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
     }
     const auto converts = [&](std::uint32_t id) {
         const FunctionInfo& fn = ctx_.functions[id];
-        if (fn.params.empty() || fn.access != ast::Access::Public) {
+        if (fn.params.empty() || fn.is_explicit || fn.access != ast::Access::Public) {
             return false;
         }
         const std::size_t optional = defaults(Callee{false, id});
@@ -191,8 +191,7 @@ bool OverloadResolver::converts_by_constructor(const BExpr& arg, TypeRef record)
     // trial would leave the class templates it uses without their members (define_if_pending).
     const std::vector<const BExpr*> args{&arg};
     const auto instances = ctx_.templates->constructor_candidates(types.info(record).decl, args, arg.range);
-    return std::ranges::any_of(instances,
-                               [&](const Callee& c) { return !ctx_.functions[c.id].is_explicit && converts(c.id); });
+    return std::ranges::any_of(instances, [&](const Callee& c) { return converts(c.id); });
 }
 
 bool OverloadResolver::converts_to_record(const BExpr& arg, TypeRef record) const {
@@ -210,8 +209,9 @@ ConversionRank OverloadResolver::braced_rank(const ast::InitList& list, TypeRef 
         }
         target = ref.target;
     }
-    if (ctx_.initializers->initializer_list_element(target)) {
-        return ConversionRank::Exact;  // `v = {4, 5}` prefers operator=(initializer_list<T>)
+    if (const auto element = ctx_.initializers->initializer_list_element(target)) {
+        // `v = {4, 5}` prefers operator=(initializer_list<T>)
+        return ctx_.initializers->elements_convert(list, *element) ? ConversionRank::Exact : ConversionRank::None;
     }
     if (types.is_record(target)) {
         return ConversionRank::UserDefined;  // a constructor, or the aggregate's members

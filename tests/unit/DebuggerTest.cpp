@@ -313,6 +313,56 @@ TEST(Debugger, StdStringShowsItsText) {
     EXPECT_TRUE(s->children.empty());
 }
 
+TEST(Debugger, EachContainerShowsItsElements) {
+    cppi_test::RecordingHost recorder;
+    cppi::Options options;
+    options.standard = cppi::Standard::Cpp17;
+    Interpreter interpreter(recorder.make_registry(), options);
+    auto compiled = interpreter.compile(
+        "std::set<int> s{3, 1, 2};\n"
+        "std::map<std::string, int> m{{\"hay\", 3}, {\"corn\", 5}};\n"
+        "std::list<char> l{'a', 'b'};\n"
+        "std::deque<double> d{2.5}; d.push_front(1.5); for (int i = 0; i < 40; ++i) { d.push_back(i); }\n"
+        "std::unordered_map<int, std::vector<int>> u; u[7] = {1, 2};\n"
+        "std::stack<int> k; k.push(4); k.push(5);\n"
+        "std::array<int, 3> a{7, 8, 9};\n"
+        "std::string_view v = \"a field\"; v.remove_prefix(2);\n"
+        "std::set<int> none;\n"
+        "take_int(s.size());\n");
+    ASSERT_TRUE(compiled.ok());
+    auto execution = interpreter.start(*compiled.program);
+    execution.set_breakpoint(10);
+    ASSERT_EQ(execution.run().status, RunStatus::Paused);
+    const auto globals = execution.globals();
+    const auto value = [&](std::string_view name) {
+        const Variable* const found = find(globals, name);
+        return found == nullptr ? "not found" : found->value;
+    };
+    EXPECT_EQ(value("s"), "{1, 2, 3}");
+    EXPECT_EQ(value("m"), "{\"corn\"=5, \"hay\"=3}");
+    EXPECT_EQ(value("l"), "{'a' (97), 'b' (98)}");
+    EXPECT_EQ(value("d"), "{size=42}");
+    EXPECT_EQ(value("u"), "{...}");
+    EXPECT_EQ(value("k"), "{4, 5}");
+    EXPECT_EQ(value("a"), "{7, 8, 9}");
+    EXPECT_EQ(value("v"), "\"field\"");
+    EXPECT_EQ(value("none"), "{}");
+    const Variable* m = find(globals, "m");
+    ASSERT_EQ(m->children.size(), 2);
+    EXPECT_EQ(m->children[1].name, "[\"hay\"]");
+    EXPECT_EQ(m->children[1].type, "int");
+    EXPECT_EQ(m->children[1].value, "3");
+    const Variable* d = find(globals, "d");
+    ASSERT_EQ(d->children.size(), 42);
+    EXPECT_EQ(d->children[0].value, "1.5");
+    EXPECT_EQ(d->children[41].value, "39");
+    const Variable* u = find(globals, "u");
+    ASSERT_EQ(u->children.size(), 1);
+    EXPECT_EQ(u->children[0].name, "[7]");
+    EXPECT_EQ(u->children[0].value, "{1, 2}");
+    EXPECT_EQ(find(globals, "k")->type, "stack<int>");
+}
+
 TEST(Debugger, StepLineVisitsLoopHeadersAndConditionsInSourceOrder) {
     // Conditions compile to jumps and loops test at the bottom; stepping must
     // still visit the lines in the order the program runs them.

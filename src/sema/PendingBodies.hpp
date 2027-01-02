@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -44,9 +45,20 @@ public:
     /// `function` is used at `range`: its body is bound, if it waits, once the
     /// body being bound is over. A trial (a concept check) uses nothing.
     void use(std::uint32_t function, SourceRange range);
+    /// The program declares class `record`, and defines it later. What it uses meanwhile may need to see all of it
+    /// (the destructor of a pointer that owns one), so no body is bound until then.
+    void await_class(std::uint32_t record) { awaited_.insert(record); }
+    /// Class `record` is defined.
+    void class_defined(std::uint32_t record);
+    /// The program is over: binds what still waits for a class.
+    void finish();
     /// Binds the body of `function` and of all it uses now, even during a
     /// trial: a constant expression calls it.
     void define(std::uint32_t function);
+
+    /// `function` is called at `range`: if its body decides what it returns (`auto f() { … }`) and waits, binds
+    /// it now. During a trial that fails it goes on waiting, to tell its errors if something else calls it.
+    void deduce(std::uint32_t function, SourceRange range);
 
     /// Bodies that use one another, each needing the next, before giving up
     /// (the C++ standard suggests 1024 nested instantiations, [implimits]).
@@ -65,6 +77,8 @@ private:
         std::uint32_t function = 0;  ///< what is used
         SourceRange range;           ///< where
     };
+    /// Where a body is used: inside the library, the use that matters is the player's.
+    [[nodiscard]] Site site_of(SourceRange range) const;
     /// Queues the use of a body that waits.
     void enqueue(std::uint32_t function, SourceRange range);
     /// Binds the queued bodies from position `first` on, and those they use.
@@ -78,6 +92,8 @@ private:
     std::map<std::uint32_t, std::vector<TrialUse>> trial_uses_;
     /// Uses whose body is not bound yet: the next one is the last.
     std::vector<Use> queue_;
+    /// Classes declared and not defined yet.
+    std::set<std::uint32_t> awaited_;
     /// True while the queue is being emptied.
     bool binding_ = false;
     /// Depth of the body being bound (0: the player's own code).

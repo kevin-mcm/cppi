@@ -177,6 +177,7 @@ void CodeGenerator::build_metadata() {
                     }
                 };
                 m.library = types_.record(t).library;
+                m.element = types_.record(t).element;
                 flatten(flatten, types_.info(t).decl, 0);
                 for (const auto& [v, off] : types_.record(t).virtual_base_offsets) {
                     flatten(flatten, v, off);
@@ -239,6 +240,12 @@ void CodeGenerator::function(std::uint32_t id) {
     out_.functions[id].entry = static_cast<std::uint32_t>(out_.code.size());
     end_label_ = new_label();
     shapes_.clear();
+    guards_.clear();
+    pads_.clear();
+    released_.clear();
+    if (exceptions_) {
+        released_.insert(fn.released.begin(), fn.released.end());
+    }
 
     block(fn.body);
     bind_label(end_label_);
@@ -258,6 +265,7 @@ void CodeGenerator::function(std::uint32_t id) {
     } else {
         emit(OpCode::Ret, end, 0, 0);
     }
+    pads();
     patch();
     thread_jumps(out_.functions[id].entry);
 }
@@ -274,6 +282,16 @@ void CodeGenerator::statements(const std::vector<BStmt>& list) {
 
 void CodeGenerator::block(const BBlock& b) {
     const SourceRange none{};
+    if (exceptions_ && !b.unwind.empty()) {
+        const std::uint32_t label = new_label();
+        pads_.push_back(Pad{label, depth_, &b.unwind, std::nullopt});
+        jump(OpCode::PushHandler, label, none);
+        cleanups_.push_back(Scope{nullptr, true});
+        statements(b.statements);
+        cleanups_.pop_back();
+        emit(OpCode::PopHandler, none);
+        return;
+    }
     // With exceptions around, a scope with cleanup registers a pad that runs
     // it when an exception unwinds through, then keeps unwinding.
     const bool handler = exceptions_ && !b.cleanup.empty();
@@ -292,9 +310,55 @@ void CodeGenerator::block(const BBlock& b) {
         const std::uint32_t after = new_label();
         jump(OpCode::Jump, after, none);
         bind_label(pad);
+        const bool unwinding = std::exchange(unwinding_, true);
         statements(b.cleanup);
+        unwinding_ = unwinding;
         emit(OpCode::Resume, none);
         bind_label(after);
+    }
+}
+
+void CodeGenerator::ready(std::uint32_t offset) {
+    if (!released_.contains(offset)) {
+        return;
+    }
+    const auto [guard, first] = guards_.try_emplace(offset);
+    if (first || guard->second.released) {
+        guard->second = Guard{new_label(), depth_, false};
+    }
+    jump(OpCode::PushHandler, guard->second.label, SourceRange{});
+}
+
+void CodeGenerator::release(const BRelease& r) {
+    if (const auto guard = guards_.find(r.offset); guard != guards_.end()) {
+        if (unwinding_) {
+            return;  // its own pad destroys it, if it exists
+        }
+        emit(OpCode::PopHandler, SourceRange{});
+        if (!std::exchange(guard->second.released, true)) {
+            pads_.push_back(Pad{guard->second.label, guard->second.depth, &r.destroyed, std::nullopt});
+        }
+    }
+    statements(r.destroyed);
+}
+
+void CodeGenerator::pads() {
+    const SourceRange none{};
+    for (std::size_t i = 0; i < pads_.size(); ++i) {  // generating one can add others
+        const Pad pad = pads_[i];
+        bind_label(pad.label);
+        depth_ = pad.depth;
+        if (pad.statements != nullptr) {
+            statements(*pad.statements);
+        } else {
+            if (pad.array) {
+                emit(OpCode::LoadLocal, none, *pad.array);
+                adjust(1);
+            }
+            emit(OpCode::Delete, none, 0, pad.array ? 1 : 0);
+            adjust(-1);
+        }
+        emit(OpCode::Resume, none);
     }
 }
 
@@ -432,6 +496,8 @@ void CodeGenerator::statement(const BStmt& s) {
                        emit(OpCode::FreeCaught, range);
                    },
                    [&](const BOnce& o) { once(o, range); },
+                   [&](const BReady& r) { ready(r.offset); },
+                   [&](const BRelease& r) { release(r); },
                    [&](const BAtExit& o) { at_exit(o, range); },
                },
                s.node);
@@ -685,6 +751,9 @@ void CodeGenerator::discard(const BExpr& e) {
 
 void CodeGenerator::value(const BExpr& e) {
     const SourceRange range = e.range;
+    if (types_.is_void(e.type) && std::holds_alternative<BConst>(e.node)) {
+        return;  // `void()`: there is no value
+    }
     if (e.lvalue) {
         // Scalars reach here only through BLoad; this covers records used as values.
         address(e);
@@ -953,6 +1022,9 @@ void CodeGenerator::address(const BExpr& e) {
                        bind_label(else_label);
                        address(*c.else_expr);
                        bind_label(end);
+                       if (c.result_temp) {
+                           ready(*c.result_temp);
+                       }
                    },
                    [&](const BComma& c) {
                        discard(*c.lhs);
@@ -1168,6 +1240,9 @@ void CodeGenerator::call(const BCall& c, const BExpr& e) {
         if (returns_value(c)) {
             adjust(1);
         }
+        if (c.result_temp) {
+            ready(*c.result_temp);
+        }
         return;
     }
     if (c.virtual_slot) {
@@ -1179,6 +1254,9 @@ void CodeGenerator::call(const BCall& c, const BExpr& e) {
     adjust(-pushed);
     if (callee.returns_value) {
         adjust(1);
+    }
+    if (c.result_temp) {
+        ready(*c.result_temp);
     }
 }
 
@@ -1197,6 +1275,11 @@ void CodeGenerator::new_object(const BNew& n, const BExpr& e) {
         emit_wide(OpCode::New, range, 1U | (n.zero ? 2U : 0U), n.elem_cells);
         emit(OpCode::StoreLocal, range, tmp_p);
         adjust(-1);
+        const bool guarded = exceptions_ && n.constructor;
+        if (guarded) {
+            pads_.push_back(Pad{new_label(), depth_, nullptr, tmp_p});
+            jump(OpCode::PushHandler, pads_.back().label, SourceRange{});
+        }
         push_constant(0, TypeTable::kLong, range);
         emit(OpCode::StoreLocal, range, tmp_i);
         adjust(-1);
@@ -1248,6 +1331,9 @@ void CodeGenerator::new_object(const BNew& n, const BExpr& e) {
         adjust(-1);
         jump(OpCode::Jump, top, range);
         bind_label(done);
+        if (guarded) {
+            emit(OpCode::PopHandler, SourceRange{});
+        }
         emit(OpCode::LoadLocal, range, tmp_p);
         adjust(1);
         return;
@@ -1268,6 +1354,13 @@ void CodeGenerator::new_object(const BNew& n, const BExpr& e) {
         adjust(1);
         emit(OpCode::InitHeaders, range, *n.record);
         adjust(-1);
+    }
+    // If an exception leaves what makes the object, its memory is freed.
+    const bool guarded =
+        exceptions_ && (n.constructor || (n.scalar_init && !std::holds_alternative<BConst>(n.scalar_init->node)));
+    if (guarded) {
+        pads_.push_back(Pad{new_label(), depth_, nullptr, std::nullopt});
+        jump(OpCode::PushHandler, pads_.back().label, SourceRange{});
     }
     if (n.scalar_init) {
         emit(OpCode::Dup, range);
@@ -1294,6 +1387,9 @@ void CodeGenerator::new_object(const BNew& n, const BExpr& e) {
             emit(OpCode::InitHeaders, SourceRange{}, *n.record);
             adjust(-1);
         }
+    }
+    if (guarded) {
+        emit(OpCode::PopHandler, SourceRange{});
     }
 }
 

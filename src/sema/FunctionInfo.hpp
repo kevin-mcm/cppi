@@ -41,6 +41,8 @@ struct FunctionInfo {
     std::string display;  ///< `Robot::move`, for messages
     /// Return type.
     TypeRef return_type = 0;
+    /// Its body, which nobody has bound yet, decides what it returns: PendingBodies::deduce().
+    bool return_pending = false;
     /// Parameters, in order.
     std::vector<ParamInfo> params;
     /// Has a body.

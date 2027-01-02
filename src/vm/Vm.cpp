@@ -1142,6 +1142,7 @@ void Vm::intrinsic(const Instruction& ins) {
             }
             break;
         }
+        case sema::Intrinsic::Address: push(PackedPointer::address(pop())); break;
         case sema::Intrinsic::CountAdd: {
             const std::int64_t change = pop();
             if (const auto address = pop_object(1)) {
@@ -1153,6 +1154,24 @@ void Vm::intrinsic(const Instruction& ins) {
             }
             break;
         }
+        case sema::Intrinsic::CountJoin: {
+            if (const auto address = pop_object(1)) {
+                std::int64_t& count = memory_.cell(*address);
+                const bool joins = count != 0;
+                if (concurrent_ && joins) {  // what was done with the object comes before its use here
+                    threads_->races.acquire(*address);
+                    threads_->races.release(*address, RaceDetector::Release::Join);
+                }
+                count += joins ? 1 : 0;
+                push(joins ? 1 : 0);
+            }
+            break;
+        }
+        case sema::Intrinsic::WriteChars:
+        case sema::Intrinsic::CopyChars:
+        case sema::Intrinsic::FormatDouble:
+        case sema::Intrinsic::ParseDouble:
+        case sema::Intrinsic::Math: text_intrinsic(static_cast<sema::Intrinsic>(ins.operand)); break;
         default: thread_intrinsic(static_cast<sema::Intrinsic>(ins.operand)); break;
     }
 }

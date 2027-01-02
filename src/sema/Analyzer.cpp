@@ -100,12 +100,14 @@ AnalysisResult Analyzer::analyze(const ast::TranslationUnit& unit,
     for (const auto& statement : unit.statements) {
         statements.bind(statement, out);
     }
+    bodies.finish();
     declarations.finish(*out);
 
     BoundFunction& bound = ctx.program.functions.front();
     bound.body = std::move(body);
     bound.body.cleanup = declarations.global_cleanup();
     bound.frame_cells = script_ctx.frame.size();
+    bound.released = std::move(script_ctx.released);
     bound.defined = true;
 
     result.program = std::move(ctx.program);

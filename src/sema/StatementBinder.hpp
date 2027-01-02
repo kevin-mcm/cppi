@@ -61,8 +61,9 @@ private:
     bool bind_in_place(const ast::CallExpr& call, SourceRange range, std::vector<BStmt>& out);
     /// The range of `for (x : {1, 2, 3})`: a temporary std::initializer_list.
     BExprPtr braced_range(const ast::InitList& list, SourceRange range);
-    /// Condition with an optional declaration; declarations go into `pre`.
-    std::optional<BExpr> bind_condition(const ast::Condition& c, std::vector<BStmt>& pre);
+    /// Condition with an optional declaration; declarations go into `pre`, which ends up as the place for what they
+    /// are alive in.
+    std::optional<BExpr> bind_condition(const ast::Condition& c, std::vector<BStmt>*& pre);
     // A template that returns `auto` is bound while its caller is (Nesting), so
     // what these steps need after the statements inside is kept in functions of
     // its own, off the stack meanwhile.
@@ -79,8 +80,6 @@ private:
     void bind_jump(bool is_break, SourceRange range, std::vector<BStmt>& out) const;
     /// `if` / `if constexpr`.
     void bind_if(const ast::IfStmt& s, SourceRange range, std::vector<BStmt>& out);
-    /// Adds a bound `if` to `out`, in the block of what its condition declares (`outer`).
-    static void add_if(BIf node, BBlock outer, SourceRange range, std::vector<BStmt>& out);
     /// `while`.
     void bind_while(const ast::WhileStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// `do ... while`.

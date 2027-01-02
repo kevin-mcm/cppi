@@ -13,6 +13,7 @@ namespace cppi::library {
 namespace {
 
 constexpr auto kNames = std::to_array<std::string_view>({
+    "apply",
     "bad_expected_access",
     "bad_optional_access",
     "bad_variant_access",
@@ -20,7 +21,10 @@ constexpr auto kNames = std::to_array<std::string_view>({
     "get",
     "get_if",
     "holds_alternative",
+    "ignore",
+    "make_optional",
     "make_tuple",
+    "monostate",
     "nullopt",
     "nullopt_t",
     "optional",
@@ -37,12 +41,9 @@ namespace std {
     // Unused elements are __tuple_none. std::get<I>(t) and structured bindings
     // are handled by the compiler (the type of get<I> depends on I).
     struct __tuple_none {};
-    bool operator==(const __tuple_none&, const __tuple_none&) {
-        return true;
-    }
-    bool operator<(const __tuple_none&, const __tuple_none&) {
-        return false;
-    }
+    bool operator==(const __tuple_none&, const __tuple_none&) { return true; }
+    bool operator<(const __tuple_none&, const __tuple_none&) { return false; }
+    strong_ordering operator<=>(const __tuple_none&, const __tuple_none&) { return strong_ordering{0}; }
 
     template <class A, class B = __tuple_none, class C = __tuple_none, class D = __tuple_none>
     struct tuple {
@@ -55,6 +56,21 @@ namespace std {
         tuple(const A& a, const B& b) : __0(a), __1(b), __2(), __3() {}
         tuple(const A& a, const B& b, const C& c) : __0(a), __1(b), __2(c), __3() {}
         tuple(const A& a, const B& b, const C& c, const D& d) : __0(a), __1(b), __2(c), __3(d) {}
+        // From another one: std::tie(a, b) = two_values();
+        template <class E, class F, class G, class H>
+        tuple& operator=(const tuple<E, F, G, H>& other) {
+            __0 = other.__0;
+            __1 = other.__1;
+            __2 = other.__2;
+            __3 = other.__3;
+            return *this;
+        }
+        template <class E, class F>
+        tuple& operator=(const pair<E, F>& other) {
+            __0 = other.first;
+            __1 = other.second;
+            return *this;
+        }
     };
     template <class A>
     tuple<A> make_tuple(A a) {
@@ -72,16 +88,42 @@ namespace std {
     tuple<A, B, C, D> make_tuple(A a, B b, C c, D d) {
         return tuple<A, B, C, D>(a, b, c, d);
     }
+    // The variables themselves, to give them values or to compare them.
+    template <class A>
+    tuple<A&> tie(A& a) {
+        return tuple<A&>(a);
+    }
+    template <class A, class B>
+    tuple<A&, B&> tie(A& a, B& b) {
+        return tuple<A&, B&>(a, b);
+    }
+    template <class A, class B, class C>
+    tuple<A&, B&, C&> tie(A& a, B& b, C& c) {
+        return tuple<A&, B&, C&>(a, b, c);
+    }
     template <class A, class B, class C, class D>
-    bool operator==(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    tuple<A&, B&, C&, D&> tie(A& a, B& b, C& c, D& d) {
+        return tuple<A&, B&, C&, D&>(a, b, c, d);
+    }
+    // std::tie(a, std::ignore) = two_values();
+    struct __ignored {
+        template <class T>
+        __ignored& operator=(const T&) {
+            return *this;
+        }
+    };
+    __ignored ignore;
+
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator==(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         return x.__0 == y.__0 && x.__1 == y.__1 && x.__2 == y.__2 && x.__3 == y.__3;
     }
-    template <class A, class B, class C, class D>
-    bool operator!=(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator!=(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         return !(x == y);
     }
-    template <class A, class B, class C, class D>
-    bool operator<(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator<(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         if (x.__0 < y.__0) return true;
         if (y.__0 < x.__0) return false;
         if (x.__1 < y.__1) return true;
@@ -90,60 +132,53 @@ namespace std {
         if (y.__2 < x.__2) return false;
         return x.__3 < y.__3;
     }
-    template <class A, class B, class C, class D>
-    bool operator>(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator>(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         return y < x;
     }
-    template <class A, class B, class C, class D>
-    bool operator<=(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator<=(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         return !(y < x);
     }
-    template <class A, class B, class C, class D>
-    bool operator>=(const tuple<A, B, C, D>& x, const tuple<A, B, C, D>& y) {
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    bool operator>=(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y) {
         return !(x < y);
     }
-    // std::tie(a, b) = ...: the variables' addresses, assigned element by element.
-    template <class A, class B>
-    struct __tie2 {
-        A* __0;
-        B* __1;
-        __tie2& operator=(const pair<A, B>& p) {
-            *__0 = p.first;
-            *__1 = p.second;
-            return *this;
+    template <class A, class B, class C, class D, class E, class F, class G, class H>
+    auto operator<=>(const tuple<A, B, C, D>& x, const tuple<E, F, G, H>& y)
+        -> decltype(__weaker(__weaker(__order(x.__0, y.__0), __order(x.__1, y.__1)),
+                             __weaker(__order(x.__2, y.__2), __order(x.__3, y.__3)))) {
+        auto first = __order(x.__0, y.__0);
+        if (first != 0) {
+            return first;
         }
-        __tie2& operator=(const tuple<A, B>& t) {
-            *__0 = t.__0;
-            *__1 = t.__1;
-            return *this;
+        auto second = __order(x.__1, y.__1);
+        if (second != 0) {
+            return second;
         }
-    };
-    template <class A, class B, class C>
-    struct __tie3 {
-        A* __0;
-        B* __1;
-        C* __2;
-        __tie3& operator=(const tuple<A, B, C>& t) {
-            *__0 = t.__0;
-            *__1 = t.__1;
-            *__2 = t.__2;
-            return *this;
+        auto third = __order(x.__2, y.__2);
+        if (third != 0) {
+            return third;
         }
-    };
-    template <class A, class B>
-    __tie2<A, B> tie(A& a, B& b) {
-        __tie2<A, B> t;
-        t.__0 = &a;
-        t.__1 = &b;
-        return t;
+        return __order(x.__3, y.__3);
     }
-    template <class A, class B, class C>
-    __tie3<A, B, C> tie(A& a, B& b, C& c) {
-        __tie3<A, B, C> t;
-        t.__0 = &a;
-        t.__1 = &b;
-        t.__2 = &c;
-        return t;
+
+    // Calls `f` with the elements (C++17).
+    template <class F, class A, class B, class C, class D>
+    decltype(auto) apply(F f, const tuple<A, B, C, D>& t) {
+        if constexpr (__cppi_is_same<B, __tuple_none>()) {
+            return f(t.__0);
+        } else if constexpr (__cppi_is_same<C, __tuple_none>()) {
+            return f(t.__0, t.__1);
+        } else if constexpr (__cppi_is_same<D, __tuple_none>()) {
+            return f(t.__0, t.__1, t.__2);
+        } else {
+            return f(t.__0, t.__1, t.__2, t.__3);
+        }
+    }
+    template <class F, class A, class B>
+    decltype(auto) apply(F f, const pair<A, B>& p) {
+        return f(p.first, p.second);
     }
 
     // --- std::optional (C++17) -------------------------------------------------------------
@@ -158,9 +193,15 @@ namespace std {
     template <class T>
     class optional {
     public:
+        using value_type = T;
+
         optional() : has_(false), value_() {}
         optional(nullopt_t) : has_(false), value_() {}
         optional(const T& value) : has_(true), value_(value) {}
+        optional(T&& value) : has_(true), value_(std::move(value)) {}
+        template <class U>
+            requires(!__cppi_is_same<U, T>() && __cppi_is_convertible<const U&, T>())
+        optional(const U& value) : has_(true), value_(value) {}
         bool has_value() const { return has_; }
         explicit operator bool() const { return has_; }
         T& value() {
@@ -179,12 +220,35 @@ namespace std {
             __cppi_bad_access(has_);
             return value_;
         }
+        const T& operator*() const {
+            __cppi_bad_access(has_);
+            return value_;
+        }
         T* operator->() {
             __cppi_bad_access(has_);
             return &value_;
         }
+        const T* operator->() const {
+            __cppi_bad_access(has_);
+            return &value_;
+        }
         T value_or(const T& fallback) const { return has_ ? value_ : fallback; }
-        void reset() { has_ = false; }
+        template <class... Args>
+        T& emplace(Args&&... args) {
+            value_ = T(std::forward<Args>(args)...);
+            has_ = true;
+            return value_;
+        }
+        void reset() {
+            if (has_) {
+                value_ = T();
+            }
+            has_ = false;
+        }
+        void swap(optional<T>& other) {
+            std::swap(has_, other.has_);
+            std::swap(value_, other.value_);
+        }
         // C++23 monadic operations: f returns an optional (and_then, or_else) or a plain value (transform).
         template <class F>
         __call_result<F, T> and_then(F f) const {
@@ -212,6 +276,51 @@ namespace std {
         bool has_;
         T value_;
     };
+    template <class T>
+    optional<T> make_optional(T value) {
+        return optional<T>(std::move(value));
+    }
+    // One without a value is equal to another, and goes before any other.
+    template <class T, class U>
+    bool operator==(const optional<T>& a, const optional<U>& b) {
+        return a.has_value() == b.has_value() && (!a.has_value() || *a == *b);
+    }
+    template <class T, class U>
+    bool operator!=(const optional<T>& a, const optional<U>& b) {
+        return !(a == b);
+    }
+    template <class T, class U>
+    bool operator<(const optional<T>& a, const optional<U>& b) {
+        return b.has_value() && (!a.has_value() || *a < *b);
+    }
+    template <class T, class U>
+    bool operator>(const optional<T>& a, const optional<U>& b) {
+        return b < a;
+    }
+    template <class T, class U>
+    bool operator<=(const optional<T>& a, const optional<U>& b) {
+        return !(b < a);
+    }
+    template <class T, class U>
+    bool operator>=(const optional<T>& a, const optional<U>& b) {
+        return !(a < b);
+    }
+    template <class T>
+    bool operator==(const optional<T>& a, nullopt_t) {
+        return !a.has_value();
+    }
+    template <class T>
+    bool operator!=(const optional<T>& a, nullopt_t) {
+        return a.has_value();
+    }
+    template <class T, class U>
+    bool operator==(const optional<T>& a, const U& b) {
+        return a.has_value() && *a == b;
+    }
+    template <class T, class U>
+    bool operator!=(const optional<T>& a, const U& b) {
+        return !a.has_value() || *a != b;
+    }
 
     // --- std::expected (C++23) and std::to_underlying -------------------------------------
     // Holds a value or an error; both members exist, so T and E need default constructors.
@@ -261,6 +370,18 @@ namespace std {
             __cppi_bad_expected_access(has_);
             return value_;
         }
+        const T& operator*() const {
+            __cppi_bad_expected_access(has_);
+            return value_;
+        }
+        T* operator->() {
+            __cppi_bad_expected_access(has_);
+            return &value_;
+        }
+        const T* operator->() const {
+            __cppi_bad_expected_access(has_);
+            return &value_;
+        }
         T value_or(const T& fallback) const { return has_ ? value_ : fallback; }
 
     private:
@@ -274,6 +395,10 @@ namespace std {
 
     struct __variant_none_c {};
     struct __variant_none_d {};
+    // An alternative that says that there is nothing.
+    struct monostate {};
+    bool operator==(monostate, monostate) { return true; }
+    bool operator<(monostate, monostate) { return false; }
 
     class bad_variant_access : public exception {
     public:
@@ -288,7 +413,24 @@ namespace std {
         variant(const B& value) : index_(1), a_(0), b_(new B(value)), c_(0), d_(0) {}
         variant(const C& value) : index_(2), a_(0), b_(0), c_(new C(value)), d_(0) {}
         variant(const D& value) : index_(3), a_(0), b_(0), c_(0), d_(new D(value)) {}
+        variant(A&& value) : index_(0), a_(new A(std::move(value))), b_(0), c_(0), d_(0) {}
+        variant(B&& value) : index_(1), a_(0), b_(new B(std::move(value))), c_(0), d_(0) {}
+        variant(C&& value) : index_(2), a_(0), b_(0), c_(new C(std::move(value))), d_(0) {}
+        variant(D&& value) : index_(3), a_(0), b_(0), c_(0), d_(new D(std::move(value))) {}
+        // Something that becomes one of them: "hen", a string.
+        template <class T>
+            requires(__cppi_is_convertible<const T&, A>() || __cppi_is_convertible<const T&, B>() ||
+                     __cppi_is_convertible<const T&, C>() || __cppi_is_convertible<const T&, D>())
+        variant(const T& value) : index_(0), a_(0), b_(0), c_(0), d_(0) {
+            put(value);
+        }
         variant(const variant& other) : index_(0), a_(0), b_(0), c_(0), d_(0) { copy_from(other); }
+        variant(variant&& other) : index_(other.index_), a_(other.a_), b_(other.b_), c_(other.c_), d_(other.d_) {
+            other.a_ = 0;
+            other.b_ = 0;
+            other.c_ = 0;
+            other.d_ = 0;
+        }
         ~variant() { reset(); }
         variant& operator=(const variant& other) {
             if (this != &other) {
@@ -299,6 +441,11 @@ namespace std {
         }
 
         int index() const { return index_; }
+        template <class T, class... Args>
+        T& emplace(Args&&... args) {
+            *this = T(std::forward<Args>(args)...);
+            return __get(static_cast<const T*>(0));
+        }
 
         // Used by get, get_if, holds_alternative and visit: the pointer's type picks the alternative.
         int __index_of(const A*) const { return 0; }
@@ -315,6 +462,19 @@ namespace std {
         const D& __get(const D*) const { return *d_; }
 
     private:
+        void put(const A& value) { a_ = new A(value); }
+        void put(const B& value) {
+            index_ = 1;
+            b_ = new B(value);
+        }
+        void put(const C& value) {
+            index_ = 2;
+            c_ = new C(value);
+        }
+        void put(const D& value) {
+            index_ = 3;
+            d_ = new D(value);
+        }
         void reset() {
             delete a_;
             delete b_;
@@ -360,39 +520,53 @@ namespace std {
         return v.__get(static_cast<const T*>(0));
     }
     template <class T, class A, class B, class C, class D>
-    T* get_if(variant<A, B, C, D>* v) {
-        if (v == 0 || v->index() != v->__index_of(static_cast<const T*>(0))) {
-            return 0;
+    const T& get(const variant<A, B, C, D>& v) {
+        if (v.index() != v.__index_of(static_cast<const T*>(0))) {
+            throw bad_variant_access();
         }
-        return &v->__get(static_cast<const T*>(0));
+        return v.__get(static_cast<const T*>(0));
     }
-    template <class F, class A, class B, class C, class D>
-    auto visit(F f, const variant<A, B, C, D>& v) {
-        if constexpr (__cppi_is_same<C, __variant_none_c>()) {
-            if (v.index() == 0) {
-                return f(v.__get(static_cast<const A*>(0)));
-            }
-            return f(v.__get(static_cast<const B*>(0)));
-        } else if constexpr (__cppi_is_same<D, __variant_none_d>()) {
-            if (v.index() == 0) {
-                return f(v.__get(static_cast<const A*>(0)));
-            }
-            if (v.index() == 1) {
-                return f(v.__get(static_cast<const B*>(0)));
-            }
-            return f(v.__get(static_cast<const C*>(0)));
-        } else {
-            if (v.index() == 0) {
-                return f(v.__get(static_cast<const A*>(0)));
-            }
-            if (v.index() == 1) {
-                return f(v.__get(static_cast<const B*>(0)));
-            }
+    template <class T, class A, class B, class C, class D>
+    T* get_if(variant<A, B, C, D>* v) {
+        return v != 0 && holds_alternative<T>(*v) ? &v->__get(static_cast<const T*>(0)) : 0;
+    }
+    template <class T, class A, class B, class C, class D>
+    const T* get_if(const variant<A, B, C, D>* v) {
+        return v != 0 && holds_alternative<T>(*v) ? &v->__get(static_cast<const T*>(0)) : 0;
+    }
+    template <class A, class B, class C, class D, class F, class V>
+    decltype(auto) __visit(F& f, V& v) {
+        if (v.index() == 0) {
+            return f(v.__get(static_cast<const A*>(0)));
+        }
+        if constexpr (!__cppi_is_same<C, __variant_none_c>()) {
             if (v.index() == 2) {
                 return f(v.__get(static_cast<const C*>(0)));
             }
-            return f(v.__get(static_cast<const D*>(0)));
         }
+        if constexpr (!__cppi_is_same<D, __variant_none_d>()) {
+            if (v.index() == 3) {
+                return f(v.__get(static_cast<const D*>(0)));
+            }
+        }
+        return f(v.__get(static_cast<const B*>(0)));
+    }
+    template <class F, class A, class B, class C, class D>
+    decltype(auto) visit(F f, variant<A, B, C, D>& v) {
+        return __visit<A, B, C, D>(f, v);
+    }
+    template <class F, class A, class B, class C, class D>
+    decltype(auto) visit(F f, const variant<A, B, C, D>& v) {
+        return __visit<A, B, C, D>(f, v);
+    }
+    template <class A, class B, class C, class D>
+    bool operator==(const variant<A, B, C, D>& x, const variant<A, B, C, D>& y) {
+        return x.index() == y.index() &&
+               visit([&](const auto& held) { return held == y.__get(&held); }, x);
+    }
+    template <class A, class B, class C, class D>
+    bool operator!=(const variant<A, B, C, D>& x, const variant<A, B, C, D>& y) {
+        return !(x == y);
     }
 }
 )cppi";

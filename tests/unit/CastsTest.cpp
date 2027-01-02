@@ -351,7 +351,7 @@ struct B {};
 int main() {
     std::unique_ptr<A> a = std::make_unique<B>();
 }
-)cpp", DiagCode::NoMatchingFunction},
+)cpp", DiagCode::CannotConvert},
     {"AUniquePtrToADerivedClass", Standard::Cpp14, R"cpp(
 #include <memory>
 struct A {
@@ -362,7 +362,7 @@ int main() {
     std::unique_ptr<A> a = std::make_unique<B>();
     std::unique_ptr<B> b = std::move(a);
 }
-)cpp", DiagCode::NoMatchingFunction},
+)cpp", DiagCode::CannotConvert},
     {"AUniquePtrIsNotCopiedToABase", Standard::Cpp14, R"cpp(
 #include <memory>
 struct A {
@@ -373,7 +373,7 @@ int main() {
     std::unique_ptr<B> b = std::make_unique<B>();
     std::unique_ptr<A> a = b;
 }
-)cpp", DiagCode::NoMatchingFunction},
+)cpp", DiagCode::CannotConvert},
     {"StaticCastBetweenClassesWithoutRelation", Standard::Cpp98, R"cpp(
 struct A {};
 struct B {};

@@ -224,6 +224,9 @@ private:
     /// more is too much: templates that need one another without end.
     [[nodiscard]] std::optional<std::string> name_instance(const TemplateInfo& t, const std::vector<TypeRef>& args,
                                                            SourceRange range);
+    /// `args` without the last ones that are the defaults of `t`: `std::set<int>` is clearer than
+    /// `std::set<int, std::less<int>>`.
+    [[nodiscard]] std::vector<TypeRef> without_defaults(const TemplateInfo& t, std::vector<TypeRef> args);
     /// Gives up on `t` (E0243).
     void give_up(const TemplateInfo& t, SourceRange range) const;
     /// Instances made so far.
@@ -261,9 +264,9 @@ private:
                                                                     const std::vector<ast::TypeDesc>& descs,
                                                                     bool others);
     /// One argument for each parameter of `t`: a pack takes the rest of `written`, and the defaults
-    /// complete them. nullopt if they are too many or too few.
-    [[nodiscard]] std::optional<std::vector<TypeRef>> complete_args(const TemplateInfo& t,
-                                                                    std::vector<TypeRef> written);
+    /// complete them. nullopt if they are too many or too few. `range`: where the program names `t`.
+    [[nodiscard]] std::optional<std::vector<TypeRef>> complete_args(const TemplateInfo& t, std::vector<TypeRef> written,
+                                                                    SourceRange range);
     /// One argument for each parameter of `t`, from what was found. nullopt if one is missing.
     [[nodiscard]] std::optional<std::vector<TypeRef>> collect(const TemplateInfo& t,
                                                               const std::map<std::string, TypeRef, std::less<>>& found);
@@ -274,9 +277,11 @@ private:
     template <class Node>
     [[nodiscard]] const Node* expanded(const TemplateInfo& t, const std::vector<TypeRef>& args, const Node& node,
                                        const std::vector<std::string>& names = {});
-    /// The instance of function template `id` for `args` (made on first use).
+    /// The function that `instantiate` makes, for a call that can choose it. With `others` to choose,
+    /// one whose signature makes no sense for the arguments is left aside in silence.
     template <class F>
-    std::optional<std::uint32_t> as_candidate(const ast::FunctionDecl& decl, bool others, F instantiate);
+    std::optional<std::uint32_t> as_candidate(bool others, F instantiate);
+    /// The instance of function template `id` for `args` (made on first use).
     [[nodiscard]] std::optional<std::uint32_t> instantiate_function(std::uint32_t id, const std::vector<TypeRef>& args,
                                                                     SourceRange range);
     /// What calling a `callable` with one `argument` returns (`__call_result<F, A>`).
@@ -310,8 +315,10 @@ private:
     /// so a real use later instantiates it again and reports them.
     template <class Cache, class Key>
     void forget_if_failed(Cache& cache, const Key& key, std::size_t errors_before) const;
-    /// The default of the template parameter after `previous` (`class U = int`).
-    [[nodiscard]] std::optional<TypeRef> default_arg(const TemplateInfo& t, const std::vector<TypeRef>& previous);
+    /// The default of the template parameter after `previous` (`class U = int`), for a program that names `t` at
+    /// `range`.
+    [[nodiscard]] std::optional<TypeRef> default_arg(const TemplateInfo& t, const std::vector<TypeRef>& previous,
+                                                     SourceRange range);
     /// "name<int, double>", for messages.
     [[nodiscard]] std::string display(const TemplateInfo& t, const std::vector<TypeRef>& args) const;
     /// Runs `body` with only the template's home scopes and its parameters visible, under

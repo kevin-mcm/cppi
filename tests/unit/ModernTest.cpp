@@ -1056,7 +1056,7 @@ std::sort(v.begin(), v.end());
     EXPECT_EQ(pairs[0].range.begin.line, 5);
     EXPECT_EQ(pairs[1].code, DiagCode::InstantiatedFrom);
     EXPECT_EQ(pairs[1].severity, Severity::Note);
-    EXPECT_EQ(pairs[1].arg_text("function"), "std::sort<pair<P, int>>");
+    EXPECT_EQ(pairs[1].arg_text("function"), "std::sort<pair<P, int>*>");
     EXPECT_EQ(pairs[1].range, pairs[0].range);
 
     // A struct of the player's, in the library and in the player's own code.

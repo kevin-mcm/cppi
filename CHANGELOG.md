@@ -4,6 +4,53 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versio
 
 ## [Unreleased]
 
+## [1.2.0] - 2027-01-02
+
+The rest of the everyday library, and the parts of the language that it needs.
+
+### Added
+- Containers: `std::set`, `std::multiset`, `std::multimap`, `std::unordered_map`, `std::unordered_set` and their `multi` versions, `std::list`, `std::deque` and `std::span` (C++20). `std::map` is now made of nodes: its elements do not move, and it has iterators, `find`, `lower_bound`, `try_emplace`, `merge` and the rest. `std::hash` can be specialized for a class.
+- Texts: `std::string_view` (C++17) and the whole of `std::string` (`find`, `substr`, `replace`, `insert`, `starts_with`, `contains`...), `std::stoi` and its family, and `std::stringstream`.
+- Writing: `std::format`, `std::print` and `std::println` with their format specifications and `std::formatter` for a class; `<iomanip>` and the flags of a stream (`std::setw`, `std::fixed`, `std::hex`, `std::boolalpha`...); `std::cerr` and `std::clog`, which write where `std::cout` does.
+- Values: `std::any` (C++17), `std::weak_ptr`, `std::monostate`, `std::ignore`, `std::apply` and `std::make_optional`; `std::optional`, `std::tuple` and `std::variant` compare and change as they should, and `std::visit` can change the value.
+- Algorithms: the rest of `<algorithm>` and `<numeric>` that works on iterators (`std::transform`, `std::copy_if`, `std::remove_if`, `std::unique`, `std::binary_search`, `std::set_union`, `std::next_permutation`, `std::clamp`, `std::gcd`, `std::reduce`...), `<iterator>` (`std::next`, `std::distance`, `std::back_inserter`, `std::ostream_iterator`...) and the operators of `<functional>` (`std::plus`, `std::logical_not`...).
+- Mathematics and the functions of C: `<cmath>`, `<cctype>`, `<cstring>`, `<cstdlib>`, `std::numeric_limits` and `std::numbers` (C++20).
+- Types: `<type_traits>` and the concepts of `<concepts>` and `<iterator>` that it lacked.
+- Templates: any number of arguments (`class... Args`, feature `variadic-templates`) and `(args + ...)` (C++17, feature `fold-expressions`); specializations, full and partial (feature `template-specialization`); templates of variables (C++14, feature `variable-templates`); deduction guides; `auto` and types as values of a template; members defined outside their class.
+- `decltype` and `decltype(auto)`, `auto f() -> int` (features `decltype` and `trailing-return-types`), templates of aliases and `[]<class T>(T x)` (C++20, feature `template-lambdas`).
+- `friend` (feature `friends`), variables that a function keeps (`static int calls`, feature `static-locals`), `dynamic_cast` with `std::bad_cast` (feature `dynamic-cast`), constructors that a class inherits (feature `inherited-constructors`), and types inside classes.
+- `if (int n = count(); n > 0)` and the same in a `switch` (C++17, feature `if-initializers`), `namespace farm::barn` (feature `nested-namespaces`), other names for a namespace, `using enum` (C++20, feature `using-enum`), `constinit` (feature `constinit`), raw texts (`R"(C:\new)"`, feature `raw-strings`).
+- Attributes (C++11, feature `attributes`), with two warnings: E0244 `unused-result`, for the result of something `[[nodiscard]]` that nobody uses, and E0245 `deprecated-function`.
+- `for (x : object)` takes any class with `begin()` and `end()`, or with functions of those names, and its iterators can be objects.
+- New errors: E0246 `not-polymorphic`, and E0247 to E0250 about packs of arguments.
+- The debugger shows the elements of every container.
+
+### Changed
+- The library is made of parts: a program only compiles those whose names it uses, so that a short one takes the same time as before.
+- A feature that a game does not lock can be used by its players, as always: lock the new ones in the levels that should not have them.
+- A `constexpr` variable whose value is not known before the program runs gives E0216, and an object that holds a reference or something `const` cannot be assigned (E0237).
+- A constructor marked `explicit` is no longer used to convert an argument or the value of `Box b = 3;`.
+- Pointers are written as their address, and not as 1.
+- `std::priority_queue` gives the elements of the same priority in the same order as libstdc++.
+
+### Fixed
+- An exception now destroys what was already built on its way: the members and bases of an object, the temporaries, and the memory of a `new` whose constructor throws. They gave false warnings of memory leaks (E0510).
+- An object declared in the condition of an `if`, a `while` or a `switch` lives until its end. It was destroyed before the body.
+- Objects given by a function are made in their place: they are not copied on `return`.
+- Temporaries in the second part of `&&` and `||`, or on a side of `?:`, are destroyed only if they were made. They gave E0502.
+- Two classes that own one another lose no destructor.
+- A mistake inside the library is reported on the line of the program that caused it, also when the type was deduced.
+- The sides of `?:` can be of different types if one becomes the other: a text and a `std::string`, or two classes derived from the same one.
+- Constructors: `P b{a};` copies, `T()` starts at 0 with a defaulted constructor, and `std::pair{1, 2.5}` is an expression.
+- Conversions: what becomes a class can be assigned to it, a reference takes what becomes its type, `const_cast` and `void*` work, and so do `short(x)`, `unsigned(x)` and `int()`. A `switch` takes an object that becomes a number.
+- Templates: `f(const T*)` and `f(T*)`, `const T&`, `T&` and `T&&`, or one for arrays and one for anything are told apart; `i < n && v[i] > -1` is not a template; `auto` members can be used before they are bound; `static` member templates are called through their class; something `const` given to a `T&` of the library is taken as such.
+- Lambdas that call another one that they captured, and `std::function` variables that call themselves.
+- Pointers to functions that are members, that start without a value, or that return a reference.
+- A `constexpr` function can return a reference or a pointer to something that changes.
+- `<=` and `>=` between texts, and `<=>` between texts, `std::vector`, `std::pair` and `std::tuple`.
+- `std::map::at` throws `std::out_of_range`.
+- `std::function`, `std::make_unique` and `std::make_shared` take any number of arguments, and smart pointers and `std::function` take and compare with `nullptr`.
+
 ## [1.1.0] - 2027-01-01
 
 Macros and threads.

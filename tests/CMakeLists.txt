@@ -26,11 +26,22 @@ add_executable(
   unit/IteratorsTest.cpp
   unit/LibraryPartsTest.cpp
   unit/AggregatesTest.cpp
+  unit/AlgorithmsTest.cpp
   unit/CallablesTest.cpp
   unit/ComparisonsTest.cpp
+  unit/ConditionalsTest.cpp
+  unit/ContainersTest.cpp
+  unit/ConversionsTest.cpp
+  unit/ExceptionsTest.cpp
+  unit/MathematicsTest.cpp
+  unit/PointersTest.cpp
   unit/SpecializationsTest.cpp
+  unit/StreamsTest.cpp
+  unit/StringsTest.cpp
   unit/TypeTraitsTest.cpp
+  unit/ValuesTest.cpp
   unit/VariadicsTest.cpp
+  unit/VectorsTest.cpp
   unit/ObjectsTest.cpp
   unit/ProgramTableTest.cpp
   unit/ConcurrencyTest.cpp
