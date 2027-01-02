@@ -296,7 +296,7 @@ BExprPtr ExpressionBinder::as_argument(BExprPtr arg, TypeRef param) {
     return convert_to(to_rvalue(std::move(arg)), param);
 }
 
-BExprPtr ExpressionBinder::referred(BExprPtr pointer) {
+BExprPtr ExpressionBinder::referred(BExprPtr pointer) const {
     const TypeInfo info = ctx_.types.info(pointer->type);
     const SourceRange range = pointer->range;
     const TypeRef type = pointer->type;
@@ -628,7 +628,7 @@ BExprPtr ExpressionBinder::make_call(const Callee& callee, std::vector<BExprPtr>
             ctx_.report(DiagnosticFactory::not_constant(range));
             return nullptr;
         }
-        return constant(ret, value->is_double ? std::bit_cast<std::int64_t>(value->d) : value->i, range);
+        return constant(ret, *value, range);
     }
     return result;
 }
@@ -903,6 +903,7 @@ BExprPtr ExpressionBinder::from_symbol(Symbol& found, const std::string& name, S
 
 BExprPtr ExpressionBinder::call_member_template(const ast::CallExpr& c, std::uint32_t record, SourceRange range) {
     std::vector<BExprPtr> args;
+    args.reserve(c.args.size());
     for (const auto& arg : c.args) {
         args.push_back(bind(arg));
     }
@@ -1117,6 +1118,7 @@ BExprPtr ExpressionBinder::call(const ast::CallExpr& c, SourceRange range) {
         std::vector<Callee> found;
         if (qualified == nullptr && (ctx_.library_depth == 0 || c.callee == "swap")) {
             std::vector<const BExpr*> operands;
+            operands.reserve(args.size());
             for (const auto& arg : args) {
                 operands.push_back(arg.get());
             }
@@ -1759,7 +1761,7 @@ BExprPtr ExpressionBinder::list_temporary(TypeRef type, const ast::InitList& lis
 // =============================================================================
 
 void ExpressionBinder::add_functions(const Symbol* symbol, const std::vector<const BExpr*>& args, SourceRange range,
-                                     std::vector<Callee>& out) {
+                                     std::vector<Callee>& out) const {
     if (symbol == nullptr || (symbol->kind != SymbolKind::Functions && symbol->kind != SymbolKind::Template)) {
         return;
     }
@@ -2689,6 +2691,7 @@ BExprPtr ExpressionBinder::cast(const ast::CastExpr& c, SourceRange range) {
     std::optional<ResolvedType> target;
     if (braces != nullptr && c.type.declarator.parts.empty() && ctx_.templates->lacks_arguments(c.type.spec)) {
         std::vector<const ast::Expr*> elements;  // `std::pair{1, 2.5}`
+        elements.reserve(braces->elements.size());
         for (const ast::Expr& element : braces->elements) {
             elements.push_back(&element);
         }
@@ -2896,7 +2899,7 @@ BExprPtr ExpressionBinder::dynamic_cast_to(TypeRef type, const ast::Expr& expr, 
     return object;
 }
 
-std::optional<std::optional<TypeRef>> ExpressionBinder::named_class(const ast::Expr& expr) {
+std::optional<std::optional<TypeRef>> ExpressionBinder::named_class(const ast::Expr& expr) const {
     if (const auto* id = std::get_if<ast::Identifier>(&expr.node)) {
         const Symbol* const symbol = ctx_.type_resolver->find(*id, id->name, expr.range);
         if (symbol != nullptr && symbol->kind == SymbolKind::Type) {

@@ -475,11 +475,8 @@ bool DeclarationBinder::declare_object(const ast::TypeSpec& spec, const ast::Var
         }
     }
 
-    if ((spec.is_constexpr || spec.is_constinit) && !reference && out->size() == first + 1) {
-        const auto* const store = std::get_if<BStore>(&out->back().node);
-        if (store != nullptr && varies(*store->value)) {
-            ctx_.report(DiagnosticFactory::not_constant(store->value->range));
-        }
+    if ((spec.is_constexpr || spec.is_constinit) && !reference) {
+        compute_now(*out, first);
     }
     // A const scalar with a constant initializer is a constant expression.
     if (symbol.is_const && !reference && types.is_scalar(type) && out->size() == first + 1 &&
@@ -582,6 +579,21 @@ bool DeclarationBinder::varies(const BExpr& expr) const {
                           [](const auto&) { return false; },
                       },
                       expr.node);
+}
+
+void DeclarationBinder::compute_now(std::vector<BStmt>& statements, std::size_t first) {
+    for (std::size_t i = first; i < statements.size(); ++i) {
+        auto* const store = std::get_if<BStore>(&statements[i].node);
+        if (store == nullptr) {
+            continue;
+        }
+        const SourceRange range = store->value->range;
+        if (varies(*store->value)) {
+            ctx_.report(DiagnosticFactory::not_constant(range));
+        } else if (const auto value = ctx_.constants.eval(*store->value)) {
+            store->value = ExpressionBinder::constant(store->value->type, *value, range);
+        }
+    }
 }
 
 void DeclarationBinder::initialize_once(std::vector<BStmt> statements, SourceRange range, std::vector<BStmt>& out) {
@@ -1184,6 +1196,9 @@ void DeclarationBinder::declare_friends(std::uint32_t record, const ast::RecordD
 }
 
 void DeclarationBinder::befriend_class(std::uint32_t record, const ast::FriendDecl& decl) {
+    if (!decl.type) {
+        return;
+    }
     TypeTable& types = ctx_.types;
     const ast::TypeSpec& spec = *decl.type;
     if (!spec.template_args.empty()) {
@@ -1961,6 +1976,9 @@ bool DeclarationBinder::initialize_static_member(Symbol& member, const ast::Type
     }
     for (auto& cleanup : ctx_.statements->release_temporaries(temps_mark)) {
         out.push_back(std::move(cleanup));
+    }
+    if (spec.is_constexpr || spec.is_constinit) {
+        compute_now(out, first);
     }
     // `const int Limits::max = 10;` is a constant expression afterwards.
     if (member.is_const && types.is_scalar(type) && types.kind(type) != TypeKind::Double && out.size() == first + 1) {

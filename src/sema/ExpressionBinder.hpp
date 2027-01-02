@@ -12,12 +12,14 @@
 
 #include "sema/AnalysisContext.hpp"
 #include "sema/BoundTree.hpp"
+#include "sema/ConstEvaluator.hpp"
 #include "sema/MemberLookup.hpp"
 #include "sema/Symbol.hpp"
 #include "sema/TypeResolver.hpp"
 
 #include "ast/Expr.hpp"
 
+#include <bit>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -76,7 +78,7 @@ public:
     [[nodiscard]] BExprPtr as_argument(BExprPtr arg, TypeRef param);
 
     /// The object that `pointer`, the cell of a member that is a reference, points to.
-    [[nodiscard]] BExprPtr referred(BExprPtr pointer);
+    [[nodiscard]] BExprPtr referred(BExprPtr pointer) const;
 
     /// A temporary in the current frame holding the scalar `value`.
     [[nodiscard]] BExprPtr materialize(BExprPtr value);
@@ -202,6 +204,10 @@ public:
     [[nodiscard]] static BExprPtr constant(TypeRef type, std::int64_t bits, SourceRange range) {
         return make(type, false, range, BConst{bits});
     }
+    /// The constant of `type` whose value is `value`.
+    [[nodiscard]] static BExprPtr constant(TypeRef type, const ConstEvaluator::Value& value, SourceRange range) {
+        return constant(type, value.is_double ? std::bit_cast<std::int64_t>(value.d) : value.i, range);
+    }
     /// The static data member or the constant of a class that `member` is.
     [[nodiscard]] BExprPtr static_value(const Symbol& member, const std::string& name, SourceRange range) const;
     /// What `name` is where the program is now. Of a name that nobody declares, the function of C.
@@ -276,7 +282,7 @@ private:
     BExprPtr through_arrow(BExprPtr base, SourceRange range);
     /// The class that an expression like `Point` or `Box<int>` names, or nullopt if it is no class; the
     /// inner nullopt: it is one, but not valid (already reported).
-    std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr);
+    [[nodiscard]] std::optional<std::optional<TypeRef>> named_class(const ast::Expr& expr) const;
     /// `static_cast<type>(object)` for a reference: the same object, as its class, a base or a class
     /// derived from it. Nullptr, with `object` as it was, for any other type: it is converted.
     BExprPtr cast_to_reference(BExprPtr& object, TypeRef type, SourceRange range);
@@ -312,7 +318,7 @@ private:
                         std::vector<Callee>& out);
     /// Adds to `out` the functions and the instances for `args` of the function templates that `symbol` names.
     void add_functions(const Symbol* symbol, const std::vector<const BExpr*>& args, SourceRange range,
-                       std::vector<Callee>& out);
+                       std::vector<Callee>& out) const;
     /// Non-member operator functions named `name` that could take these operands.
     [[nodiscard]] std::vector<Callee> free_operators(const std::string& name, const BExpr& lhs, const BExpr* rhs);
     /// Calls the overloaded operator `name` with one or two operands.

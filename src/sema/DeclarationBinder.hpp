@@ -201,6 +201,9 @@ private:
     /// True if the value of `expr` is not known until the program runs: it calls a function that is not
     /// `constexpr`, or reads a variable that can change.
     [[nodiscard]] bool varies(const BExpr& expr) const;
+    /// What `statements` store from `first` on is for a `constexpr` or `constinit` variable: the values that are known
+    /// now are computed now, and those that depend on what the program does are mistakes.
+    void compute_now(std::vector<BStmt>& statements, std::size_t first);
     /// Declares an enum, or finds it if it is declared already; nullopt after reporting an error.
     [[nodiscard]] std::optional<TypeRef> declare_enum(const ast::EnumDef& def);
     /// Resolves the return and parameter types of `decl`. Constructors and
