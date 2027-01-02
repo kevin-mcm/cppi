@@ -132,9 +132,10 @@ ConversionRank ImplicitConversions::rank(const BExpr& from, TypeRef to) const {
         return ConversionRank::None;  // nothing converts implicitly to an enum
     }
     if (tk == TypeKind::Bool) {
-        return types_.is_arithmetic(f)   ? ConversionRank::Conversion
-               : fk == TypeKind::Pointer ? ConversionRank::PointerToBool
-                                         : ConversionRank::None;
+        if (types_.is_arithmetic(f)) {
+            return ConversionRank::Conversion;
+        }
+        return fk == TypeKind::Pointer ? ConversionRank::PointerToBool : ConversionRank::None;
     }
     if (types_.is_arithmetic(to) && types_.is_arithmetic(f)) {
         if (fk == TypeKind::Enum && types_.enum_info(f).fixed && types_.value_type(f) == to) {

@@ -128,12 +128,14 @@ public:
 private:
     /// What the body of a template's instance needs to be bound on first use.
     struct PendingBody {
-        std::uint32_t template_id = 0;        ///< the template (for a member of a class template, the class)
-        std::vector<TypeRef> args;            ///< its arguments
-        std::optional<TypeRef> type;          ///< the class instance, for its members
-        std::string library_entry;            ///< its name in notes, if it is the library's ("std::sort<P>")
-        std::vector<std::string> names = {};  ///< its names for the parameters, if it was defined outside the class
-        std::vector<Scope*> home = {};        ///< what is visible there, if that is not where the template is declared
+        std::uint32_t template_id = 0;  ///< the template (for a member of a class template, the class)
+        std::vector<TypeRef> args;      ///< its arguments
+        std::optional<TypeRef> type;    ///< the class instance, for its members
+        std::string library_entry;      ///< its name in notes, if it is the library's ("std::sort<P>")
+        /// Its names for the parameters, if it was defined outside the class.
+        std::vector<std::string> names = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
+        /// What is visible there, if that is not where the template is declared.
+        std::vector<Scope*> home = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
     };
     /// The template that is used for some arguments: the one they name, or a specialization of it, which
     /// has its own parameters.

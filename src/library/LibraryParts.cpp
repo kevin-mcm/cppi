@@ -83,11 +83,11 @@ bool names(const LibraryPart& part, const Word& word, std::optional<Standard> br
 }  // namespace
 
 std::span<const LibraryPart> LibraryParts::all() noexcept {
-    static const std::array kParts{iterators(),  operators(), algorithms(), callables(),   pointers(),  values(),
-                                   functions(),  numbers(),   texts(),      streams(),     formats(),   sequences(),
-                                   containers(), lists(),     deques(),     associative(), unordered(), types(),
-                                   anything(),   spans(),     concurrency()};
-    return kParts;
+    static const std::array parts{iterators(),  operators(), algorithms(), callables(),   pointers(),  values(),
+                                  functions(),  numbers(),   texts(),      streams(),     formats(),   sequences(),
+                                  containers(), lists(),     deques(),     associative(), unordered(), types(),
+                                  anything(),   spans(),     concurrency()};
+    return parts;
 }
 
 bool LibraryParts::is_of_c(std::string_view name) noexcept {

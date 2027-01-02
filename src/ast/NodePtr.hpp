@@ -27,7 +27,11 @@ public:
     NodePtr(const NodePtr& other) : node_(other.node_ ? std::make_unique<Node>(*other.node_) : nullptr) {}
     NodePtr(NodePtr&&) noexcept = default;
     NodePtr& operator=(const NodePtr& other) {
-        return *this = NodePtr(other);  // `other` can be inside this node
+        if (this != &other) {
+            NodePtr copy(other);  // `other` can be inside this node
+            node_.swap(copy.node_);
+        }
+        return *this;
     }
     NodePtr& operator=(NodePtr&&) noexcept = default;
     ~NodePtr() = default;

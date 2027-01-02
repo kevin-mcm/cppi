@@ -883,7 +883,7 @@ bool InitializerBinder::bind_reference_member(BExprPtr slot, const FieldInfo& fi
             init = list->elements.size() == 1 ? &list->elements.front() : nullptr;
         }
     }
-    if (init == nullptr) {
+    if (init == nullptr || !field.reference) {
         ctx_.report(DiagnosticFactory::uninitialized_const(range, field.name));
         return false;
     }

@@ -196,8 +196,13 @@ public:
         for (std::size_t i = 1; i + 2 < tokens_.size(); ++i) {
             const PpToken& token = tokens_[i];
             const PpToken& before = tokens_[i - 1];
-            open += before.is("(") ? 1 : before.is(")") ? -1 : 0;
-            open = before.is("{") || before.is("}") ? 0 : open;
+            if (before.is("(")) {
+                ++open;
+            } else if (before.is(")")) {
+                --open;
+            } else if (before.is("{") || before.is("}")) {
+                open = 0;
+            }
             const bool type =
                 token.named("short") || token.named("long") || token.named("unsigned") || token.named("signed");
             if (!type || !tokens_[i + 1].is("(") || tokens_[i + 2].is("*") || tokens_[i + 2].is("&")) {

@@ -68,7 +68,7 @@ void Vm::text_intrinsic(Intrinsic which) {
         case Intrinsic::FormatDouble: {
             const char style = static_cast<char>(pop());
             const auto precision = static_cast<int>(pop());
-            const double value = std::bit_cast<double>(pop());
+            const auto value = std::bit_cast<double>(pop());
             const std::int64_t out = pop();
             const std::string text = NumberFormat::format(value, precision, style);
             for (std::size_t i = 0; i < text.size(); ++i) {
@@ -95,8 +95,8 @@ void Vm::text_intrinsic(Intrinsic which) {
             break;
         }
         case Intrinsic::Math: {
-            const double y = std::bit_cast<double>(pop());
-            const double x = std::bit_cast<double>(pop());
+            const auto y = std::bit_cast<double>(pop());
+            const auto x = std::bit_cast<double>(pop());
             push(std::bit_cast<std::int64_t>(MathFunctions::call(pop(), x, y)));
             break;
         }

@@ -279,10 +279,14 @@ bool TypeTable::holds(TypeKind k, std::int64_t value) {
         return value == 0 || value == 1;
     }
     const std::uint32_t bits = integer_bits(k);
-    if (is_unsigned_kind(k)) {
-        return value >= 0 && (bits >= 64 || value < (std::int64_t{1} << bits));
+    if (bits == 0 || bits >= 64) {
+        return value >= 0 || !is_unsigned_kind(k);
     }
-    return bits >= 64 || (value >= -(std::int64_t{1} << (bits - 1)) && value < (std::int64_t{1} << (bits - 1)));
+    if (is_unsigned_kind(k)) {
+        return value >= 0 && value < (std::int64_t{1} << bits);
+    }
+    const std::int64_t half = std::int64_t{1} << (bits - 1);
+    return value >= -half && value < half;
 }
 
 bool TypeTable::is_integral(TypeRef t) const {

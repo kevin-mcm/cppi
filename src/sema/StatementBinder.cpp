@@ -187,7 +187,8 @@ BBlock StatementBinder::bind_block(const ast::Block& block, SourceRange range) {
     return out;
 }
 
-BStmtPtr StatementBinder::bind_substatement(const ast::Stmt* stmt, SourceRange range) {
+BStmtPtr StatementBinder::bind_substatement(const ast::Stmt* stmt, SourceRange outer) {
+    const SourceRange range = stmt != nullptr ? stmt->range : outer;
     auto out = std::make_unique<BStmt>();
     out->range = range;
     BBlock block;
@@ -450,11 +451,10 @@ void StatementBinder::bind_if(const ast::IfStmt& s, SourceRange range, std::vect
     // it may not even be valid for these template arguments).
     const bool keep_then = !constant || *constant != 0;
     const bool keep_else = !constant || *constant == 0;
-    auto then_stmt = keep_then ? bind_substatement(s.then_stmt.get(), s.then_stmt ? s.then_stmt->range : range)
-                               : bind_substatement(nullptr, range);
+    auto then_stmt = bind_substatement(keep_then ? s.then_stmt.get() : nullptr, range);
     BStmtPtr else_stmt;
     if (s.else_stmt && keep_else) {
-        else_stmt = bind_substatement(s.else_stmt.get(), s.else_stmt->range);
+        else_stmt = bind_substatement(s.else_stmt.get(), range);
     }
     ctx_.symbols.pop();
     if (!cond) {
@@ -488,7 +488,7 @@ void StatementBinder::bind_while(const ast::WhileStmt& s, SourceRange range, std
         auto cond = bind_condition(s.condition, inside);
         ++ctx_.fn->loop_depth;
         ++ctx_.fn->breakable_depth;
-        auto inner = bind_substatement(s.body.get(), s.body ? s.body->range : range);
+        auto inner = bind_substatement(s.body.get(), range);
         --ctx_.fn->loop_depth;
         --ctx_.fn->breakable_depth;
         ctx_.symbols.pop();
@@ -516,7 +516,7 @@ void StatementBinder::bind_while(const ast::WhileStmt& s, SourceRange range, std
     auto cond_cleanup = release_temporaries(mark);
     ++ctx_.fn->loop_depth;
     ++ctx_.fn->breakable_depth;
-    auto body = bind_substatement(s.body.get(), s.body ? s.body->range : range);
+    auto body = bind_substatement(s.body.get(), range);
     --ctx_.fn->loop_depth;
     --ctx_.fn->breakable_depth;
     ctx_.symbols.pop();
@@ -534,7 +534,7 @@ void StatementBinder::bind_while(const ast::WhileStmt& s, SourceRange range, std
 void StatementBinder::bind_do(const ast::DoWhileStmt& s, SourceRange range, std::vector<BStmt>& out) {
     ++ctx_.fn->loop_depth;
     ++ctx_.fn->breakable_depth;
-    auto body = bind_substatement(s.body.get(), s.body ? s.body->range : range);
+    auto body = bind_substatement(s.body.get(), range);
     --ctx_.fn->loop_depth;
     --ctx_.fn->breakable_depth;
     if (!s.condition) {
@@ -584,7 +584,7 @@ void StatementBinder::bind_for(const ast::ForStmt& s, SourceRange range, std::ve
     auto update_cleanup = release_temporaries(mark);
     ++ctx_.fn->loop_depth;
     ++ctx_.fn->breakable_depth;
-    auto body = bind_substatement(s.body.get(), s.body ? s.body->range : range);
+    auto body = bind_substatement(s.body.get(), range);
     --ctx_.fn->loop_depth;
     --ctx_.fn->breakable_depth;
     ctx_.symbols.pop();
@@ -833,12 +833,15 @@ void StatementBinder::bind_range_for_iterators(const ast::RangeForStmt& s, BExpr
     // for (auto b = c.begin(), e = c.end(); b != e; ++b) { T x = *b; body }, with the operators of the iterators
     std::vector<BStmt>* outer_out = &outer.statements;
     ctx_.symbols.push(Scope::Kind::Block, range.end);
-    const auto first = ctx_.declarations->declare_hidden(std::move(begin), range, outer_out);
-    const auto last = first ? ctx_.declarations->declare_hidden(std::move(end), range, outer_out) : std::nullopt;
-    if (!last) {
+    const auto first_name = ctx_.declarations->declare_hidden(std::move(begin), range, outer_out);
+    const auto last_name =
+        first_name ? ctx_.declarations->declare_hidden(std::move(end), range, outer_out) : std::nullopt;
+    if (!first_name || !last_name) {
         ctx_.symbols.pop();
         return;
     }
+    const std::string& first = *first_name;
+    const std::string& last = *last_name;
     const SourceRange where = s.range_expr->range;
     const auto named = [&](const std::string& name) {
         return std::make_unique<ast::Expr>(ast::Expr{where, ast::Identifier{name}});
@@ -847,16 +850,16 @@ void StatementBinder::bind_range_for_iterators(const ast::RangeForStmt& s, BExpr
     loop.kind = LoopKind::For;
     std::size_t mark = ctx_.fn->temporaries.size();
     auto condition = ctx_.expressions->bind_condition(
-        ast::Expr{where, ast::BinaryExpr{ast::BinaryOp::Ne, named(*first), named(*last)}});
+        ast::Expr{where, ast::BinaryExpr{ast::BinaryOp::Ne, named(first), named(last)}});
     loop.condition_cleanup = release_temporaries(mark);
     mark = ctx_.fn->temporaries.size();
-    auto update = condition ? ctx_.expressions->bind(ast::Expr{where, ast::IncDecExpr{true, true, named(*first)}},
+    auto update = condition ? ctx_.expressions->bind(ast::Expr{where, ast::IncDecExpr{true, true, named(first)}},
                                                      ExpressionBinder::Use::Statement)
                             : nullptr;
     loop.update_cleanup = release_temporaries(mark);
     mark = ctx_.fn->temporaries.size();
     auto element =
-        update ? ctx_.expressions->bind(ast::Expr{where, ast::UnaryExpr{ast::UnaryOp::Deref, named(*first)}}) : nullptr;
+        update ? ctx_.expressions->bind(ast::Expr{where, ast::UnaryExpr{ast::UnaryOp::Deref, named(first)}}) : nullptr;
     if (!element) {
         ctx_.symbols.pop();
         return;
@@ -1297,7 +1300,7 @@ void StatementBinder::bind_throw(const ast::ThrowStmt& s, SourceRange range, std
 
 void StatementBinder::bind_try(const ast::TryStmt& s, SourceRange range, std::vector<BStmt>& out) {
     BTry t;
-    t.body = bind_substatement(s.body.get(), s.body->range);
+    t.body = bind_substatement(s.body.get(), range);
     t.table = static_cast<std::uint32_t>(ctx_.program.catch_tables.size());
     ctx_.program.catch_tables.emplace_back();
     for (const auto& clause : s.catches) {

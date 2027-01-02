@@ -121,11 +121,15 @@ Symbol* SymbolTable::lookup_local(std::string_view name) {
     return nullptr;
 }
 
+namespace {
+
 /// What `symbol` holds inside: a namespace, or a class with its static members and its types.
-static Scope* inside(const Symbol* symbol) {
+Scope* inside(const Symbol* symbol) {
     const bool holds = symbol != nullptr && (symbol->kind == SymbolKind::Namespace || symbol->kind == SymbolKind::Type);
     return holds ? symbol->scope : nullptr;
 }
+
+}  // namespace
 
 Scope* SymbolTable::find_inside(Scope* start, std::span<const std::string> scope) {
     for (const std::string& name : scope) {

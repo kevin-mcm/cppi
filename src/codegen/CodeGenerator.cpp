@@ -344,8 +344,9 @@ void CodeGenerator::release(const BRelease& r) {
 
 void CodeGenerator::pads() {
     const SourceRange none{};
-    for (std::size_t i = 0; i < pads_.size(); ++i) {  // generating one can add others
-        const Pad pad = pads_[i];
+    std::size_t next = 0;
+    while (next < pads_.size()) {  // generating one can add others
+        const Pad pad = pads_[next++];
         bind_label(pad.label);
         depth_ = pad.depth;
         if (pad.statements != nullptr) {

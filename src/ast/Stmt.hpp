@@ -82,7 +82,8 @@ struct MemberInit {
     SourceRange range;
     /// Constructor arguments.
     std::vector<Expr> args;
-    std::vector<std::string> expands = {};  ///< `Skills(skills)...` (C++11): see TypeDesc::expands
+    /// `Skills(skills)...` (C++11): see TypeDesc::expands
+    std::vector<std::string> expands = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
 };
 
 /// A template type parameter: `class T`, `typename U = int`, `Number T`.

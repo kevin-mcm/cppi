@@ -201,25 +201,26 @@ bool VariableInspector::render_container(Variable& v, const TypeMeta& t, std::ui
     if (t.element == 0) {
         return false;
     }
-    const auto found = elements(t, address);
+    const std::optional<Elements> found = elements(t, address);
     if (!found) {
         return false;
     }
+    const Elements& shown = *found;
     if (t.name == "string" || t.name == "string_view") {
         std::string text;
-        for (const std::uint32_t place : found->places) {
+        for (const std::uint32_t place : shown.places) {
             text += static_cast<char>(memory_.value(place));
         }
-        v.value = "\"" + text + (found->count > found->places.size() ? "..." : "") + "\"";
+        v.value = "\"" + text + (shown.count > shown.places.size() ? "..." : "") + "\"";
         return true;
     }
     const bool keys = t.name.find("map<") < t.name.find('<');  // std::map, std::unordered_multimap...
     std::string summary;
     bool simple = true;
-    for (std::uint32_t i = 0; i < found->places.size() && depth < kMaxDepth; ++i) {
+    for (std::uint32_t i = 0; i < shown.places.size() && depth < kMaxDepth; ++i) {
         std::string name = "[" + std::to_string(i) + "]";
-        std::uint32_t place = found->places[i];
-        std::uint32_t type = found->type;
+        std::uint32_t place = shown.places[i];
+        std::uint32_t type = shown.type;
         std::string key;
         if (keys) {  // the value that each key has
             const TypeMeta& pair = program_.types[type];
@@ -233,14 +234,14 @@ bool VariableInspector::render_container(Variable& v, const TypeMeta& t, std::ui
         simple = simple && v.children.back().children.empty();
         summary += (i > 0 ? ", " : "") + key + v.children.back().value;
     }
-    if (found->count == 0) {
+    if (shown.count == 0) {
         v.value = "{}";
     } else if (!simple) {
         v.value = "{...}";
-    } else if (found->count <= 8) {
+    } else if (shown.count <= 8) {
         v.value = "{" + summary + "}";
     } else {
-        v.value = "{size=" + std::to_string(found->count) + "}";
+        v.value = "{size=" + std::to_string(shown.count) + "}";
     }
     return true;
 }

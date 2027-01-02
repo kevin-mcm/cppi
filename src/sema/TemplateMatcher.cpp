@@ -146,8 +146,11 @@ bool TemplateMatcher::call(const std::vector<ast::Param>& params, const std::vec
         const ast::TypeSpec spec = is_auto ? numbered(param.type, next_auto) : ast::TypeSpec{};
         const ast::TypeSpec& type = is_auto ? spec : param.type;
         if (!param.is_pack) {
-            if (next < args.size() && !argument(type, param.declarator, *args[next++])) {
-                return false;
+            if (next < args.size()) {
+                if (!argument(type, param.declarator, *args[next])) {
+                    return false;
+                }
+                ++next;
             }
             continue;
         }
@@ -239,8 +242,10 @@ bool TemplateMatcher::signature(const ast::FunctionDecl& decl, const std::vector
                 return false;
             }
             next = types.size();
-        } else if (next == types.size() || !same(param, types[next++])) {
+        } else if (next == types.size() || !same(param, types[next])) {
             return false;
+        } else {
+            ++next;
         }
     }
     const bool says_result = !decl.trailing_return && decl.return_type.name != "auto";
@@ -280,8 +285,10 @@ bool TemplateMatcher::parameters(const std::vector<ast::Param>& params, const st
                 return false;
             }
             next = types.size();
-        } else if (next == types.size() || next >= pack || !fits(param, types[next++])) {
+        } else if (next == types.size() || next >= pack || !fits(param, types[next])) {
             return false;
+        } else {
+            ++next;
         }
     }
     return next == types.size() || next == pack;
@@ -369,7 +376,7 @@ bool TemplateMatcher::match_class(const ast::TypeSpec& spec, TypeRef actual, Mod
     if (symbol == nullptr) {
         return false;
     }
-    TemplateEngine& engine = *ctx_.templates;
+    const TemplateEngine& engine = *ctx_.templates;
     std::optional<std::uint32_t> id;
     if (symbol->kind == SymbolKind::Template) {
         id = symbol->templates.front();
@@ -431,9 +438,10 @@ bool TemplateMatcher::list(const std::vector<ast::TypeDesc>& patterns, const std
             return elements(pattern.expands, actual.size() - next,
                             [&](std::size_t k) { return one(pattern, actual[next + k]); });
         }
-        if (next == actual.size() || !one(pattern, actual[next++])) {
+        if (next == actual.size() || !one(pattern, actual[next])) {
             return false;
         }
+        ++next;
     }
     return next + optional >= actual.size();
 }

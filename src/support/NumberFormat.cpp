@@ -146,9 +146,10 @@ std::string NumberFormat::format(double value, int precision, char style) {
 #if CPPI_HAS_FLOAT_CHARCONV
     // With a precision, they are specified as printf's in the "C" locale.
     char* const last = buffer.data() + buffer.size();
-    const auto as = style == 'f'   ? std::chars_format::fixed
-                    : style == 'e' ? std::chars_format::scientific
-                                   : std::chars_format::general;
+    auto as = std::chars_format::general;
+    if (style == 'f' || style == 'e') {
+        as = style == 'f' ? std::chars_format::fixed : std::chars_format::scientific;
+    }
     const auto [end, error] = precision < 0 ? std::to_chars(buffer.data(), last, value)
                                             : std::to_chars(buffer.data(), last, value, as, precision);
     return error == std::errc{} ? std::string(buffer.data(), end) : "?";

@@ -49,8 +49,8 @@ private:
         s.node.emplace<decltype(node)>(std::move(node));  // an assignment would build another variant first
         return s;
     }
-    /// A sub-statement (if/loop body) in its own scope.
-    BStmtPtr bind_substatement(const ast::Stmt* stmt, SourceRange range);
+    /// A sub-statement (if/loop body) in its own scope; `outer` is where the statement that holds it is.
+    BStmtPtr bind_substatement(const ast::Stmt* stmt, SourceRange outer);
     /// An expression statement (destroying its temporaries).
     void bind_expression(const ast::ExprStmt& s, SourceRange range, std::vector<BStmt>& out);
     /// The prelude's in-place operations on raw storage (std::vector):

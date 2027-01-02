@@ -207,8 +207,10 @@ struct NullptrLiteral {};
 struct Identifier {
     /// The unqualified name.
     std::string name;
-    std::vector<std::string> scope = {};         ///< `Color::Red` -> {"Color"}
-    std::shared_ptr<TypeSpec> scope_class = {};  ///< `Box<int>::count`: see TypeSpec::scope_class
+    /// `Color::Red` -> {"Color"}
+    std::vector<std::string> scope = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
+    /// `Box<int>::count`: see TypeSpec::scope_class
+    std::shared_ptr<TypeSpec> scope_class = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
 };
 
 /// A function call: `f(a, b)`, `obj.f(a)`, `Base::f()`, `max<int>(a, b)`.
@@ -395,7 +397,8 @@ struct LambdaCapture {
     ExprPtr init;  ///< `[n = 3]` (C++14)
     /// Where the capture is written.
     SourceRange range;
-    std::vector<std::string> expands = {};  ///< `[xs...]`, `[...ys = xs]` (C++20): see TypeDesc::expands
+    /// `[xs...]`, `[...ys = xs]` (C++20): see TypeDesc::expands
+    std::vector<std::string> expands = {};  // NOLINT(readability-redundant-member-init): most of them leave it out
 };
 
 /// A lambda expression (C++11).

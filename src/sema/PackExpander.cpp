@@ -64,15 +64,16 @@ PackExpander::Times PackExpander::times(const std::vector<std::string>& names, S
         if (pack == packs_.end()) {
             continue;
         }
-        if (!pack->second) {
+        const std::optional<std::size_t> count = pack->second;
+        if (!count) {
             inner = true;
             continue;
         }
-        if (size && *size != *pack->second) {
-            ctx_.report(DiagnosticFactory::pack_sizes_differ(range, *size, *pack->second));
+        if (size && *size != *count) {
+            ctx_.report(DiagnosticFactory::pack_sizes_differ(range, *size, *count));
             return {};
         }
-        size = pack->second;
+        size = count;
     }
     if (inner && size) {
         ctx_.report(DiagnosticFactory::unsupported_syntax(range, "packs of two templates in the same expansion"));
@@ -391,6 +392,7 @@ void PackExpander::visit(ast::LambdaExpr& lambda) {
 void PackExpander::visit(ast::RequiresExpr& expr) {
     const auto outside = packs_;
     std::vector<ast::Param> params;
+    params.reserve(expr.params.size());
     for (const auto& param : expr.params) {
         params.push_back(*param);
     }

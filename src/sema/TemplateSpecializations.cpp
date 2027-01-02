@@ -171,6 +171,7 @@ std::optional<std::uint32_t> TemplateEngine::owner_template(std::uint32_t id, co
                                                             const ast::TypeSpec& owner) {
     const auto names = [&] {
         std::vector<std::string> out;
+        out.reserve(decl.params.size());
         for (const ast::TemplateParam& param : decl.params) {
             out.push_back(param.name);
         }
@@ -273,8 +274,8 @@ const std::vector<TypeRef>& TemplateEngine::invented(std::uint32_t id) {
     for (std::size_t i = t.invented.size(); i < t.params.size(); ++i) {
         TypeRef arg = 0;
         if (value_type(t, i) != nullptr) {
-            constexpr std::int64_t kUnlikely = 54'321;  // an array can have that size
-            arg = ctx_.types.template_value(TypeTable::kInt, kUnlikely + static_cast<std::int64_t>(i));
+            constexpr std::int64_t unlikely = 54'321;  // an array can have that size
+            arg = ctx_.types.template_value(TypeTable::kInt, unlikely + static_cast<std::int64_t>(i));
         } else {
             RecordInfo info;
             info.name = t.params[i];
@@ -395,10 +396,14 @@ const Symbol* TemplateEngine::instantiate_variable(std::uint32_t id, const std::
     }
     const Nesting nesting(ctx_, 2);
     const auto source = choose(id, args, range);
-    const auto name = source ? name_instance(t, args, range) : std::nullopt;
-    if (!name) {
+    if (!source) {
         return nullptr;
     }
+    const auto named = name_instance(t, args, range);
+    if (!named) {
+        return nullptr;
+    }
+    const std::string& name = *named;
     const TemplateInfo& from = templates_[source->id];
     const ast::DeclStmt* const decl = expanded(from, source->args, *from.variable);
     if (decl == nullptr) {
@@ -406,11 +411,11 @@ const Symbol* TemplateEngine::instantiate_variable(std::uint32_t id, const std::
     }
     std::optional<LibraryScope> library;
     if (t.library) {
-        library.emplace(ctx_, range, "std::" + *name);
+        library.emplace(ctx_, range, "std::" + name);
     }
     const std::size_t errors_before = ctx_.sink.dropped_errors();
     const Symbol made =
-        in_template_scope(from, source->args, [&] { return ctx_.declarations->template_variable(*decl, *name); });
+        in_template_scope(from, source->args, [&] { return ctx_.declarations->template_variable(*decl, name); });
     const Symbol* const instance = &t.variables.insert_or_assign(args, made).first->second;
     if (ctx_.sink.muted() && ctx_.sink.dropped_errors() != errors_before) {
         t.variables.erase(args);  // a trial: a real use says what is wrong
@@ -451,21 +456,26 @@ std::optional<TypeRef> TemplateEngine::guided(std::uint32_t id, const std::vecto
     for (const std::uint32_t guide : std::vector(templates_[id].guides)) {
         const TemplateInfo& t = templates_[guide];
         const detail::Trial trial(ctx_.sink);
-        const auto own = deduce_all(t, function_decl(t), {}, args);
-        const auto params = own ? parameter_types(t, *own) : std::nullopt;
-        if (!params || params->size() != args.size() || unsatisfied(t, *own, {})) {
+        const auto deduced = deduce_all(t, function_decl(t), {}, args);
+        if (!deduced) {
             continue;
         }
+        const std::vector<TypeRef>& own = *deduced;
+        const auto params = parameter_types(t, own);
+        if (!params || params->size() != args.size() || unsatisfied(t, own, {})) {
+            continue;
+        }
+        const std::vector<TypeRef>& types = *params;
         bool fits = true;  // `Box(const char*) -> Box<std::string>` is not for a number
         for (std::size_t i = 0; fits && i < args.size(); ++i) {
-            fits = ctx_.overloads->rank(*args[i], (*params)[i]) < ConversionRank::Conversion;
+            fits = ctx_.overloads->rank(*args[i], types[i]) < ConversionRank::Conversion;
         }
-        const ast::FunctionDecl* const decl = fits ? expanded(t, *own, function_decl(t)) : nullptr;
+        const ast::FunctionDecl* const decl = fits ? expanded(t, own, function_decl(t)) : nullptr;
         if (decl == nullptr) {
             continue;
         }
-        const auto named = in_template_scope(
-            t, *own, [&] { return ctx_.type_resolver->resolve(decl->return_type, decl->declarator); });
+        const auto named =
+            in_template_scope(t, own, [&] { return ctx_.type_resolver->resolve(decl->return_type, decl->declarator); });
         if (named && ctx_.types.is_record(named->type)) {
             return named->type;
         }
