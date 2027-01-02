@@ -11,6 +11,7 @@
 #include "sema/InitializerBinder.hpp"
 #include "sema/InsideClass.hpp"
 #include "sema/Intrinsics.hpp"
+#include "sema/LibraryScope.hpp"
 #include "sema/LvalueCloner.hpp"
 #include "sema/Nesting.hpp"
 #include "sema/OverloadResolver.hpp"
@@ -1085,7 +1086,9 @@ void DeclarationBinder::declare_function(const ast::FunctionDecl& decl, bool kno
         }
         main_ = id;
     }
-    if (decl.body) {
+    if (decl.body && ctx_.library_depth > 0) {
+        define_when_used(*id, &decl);
+    } else if (decl.body) {
         define_body(*id, &decl);
     }
 }
@@ -1649,6 +1652,16 @@ void DeclarationBinder::check_returns(const FunctionInfo& info, bool failed, std
     }
 }
 
+void DeclarationBinder::define_when_used(std::uint32_t id, const ast::FunctionDecl* decl) {
+    ctx_.functions[id].return_pending = decl != nullptr && deduces_return(*decl);
+    ctx_.bodies->defer(id, [this, id, decl, home = ctx_.symbols.lasting()](const PendingBodies::Site& site) {
+        const LibraryScope library(ctx_, site.range, site.library_entry, site.user);
+        auto previous = ctx_.symbols.isolate(home);
+        define_body(id, decl);
+        ctx_.symbols.restore(std::move(previous));
+    });
+}
+
 void DeclarationBinder::define_body(std::uint32_t id, const ast::FunctionDecl* decl) {
     const Nesting nesting(ctx_, 2);
     // It is code that runs, also if what needs it now is the type of an expression that does not.
@@ -2029,13 +2042,15 @@ void DeclarationBinder::bind_record(const ast::RecordDef& def, std::vector<BStmt
 
     // Its own bodies, and those of the classes inside it: they see all of it.
     for (const auto& [id, decl] : own_bodies) {
-        // Virtual functions are in the dispatch table, and implicit members
-        // (decl == nullptr) are needed by the class itself: defined now.
+        // Virtual functions are in the dispatch table: defined now. Those of the library wait until something
+        // uses them, and so do the ones written in a class template, but for its implicit members (decl == nullptr).
         if (deferred_bodies != nullptr && decl != nullptr && !ctx_.functions[id].is_virtual) {
             deferred_bodies->emplace_back(id, decl);
-            continue;
+        } else if (ctx_.library_depth > 0 && !ctx_.functions[id].is_virtual) {
+            define_when_used(id, decl);
+        } else {
+            define_body(id, decl);
         }
-        define_body(id, decl);
     }
     ctx_.bodies->class_defined(record);
 }

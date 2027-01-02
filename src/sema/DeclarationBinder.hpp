@@ -160,6 +160,8 @@ public:
     /// Binds a function's body (parameters, statements, implicit parts of
     /// constructors and destructors).
     void define_body(std::uint32_t id, const ast::FunctionDecl* decl);
+    /// Binds the body of a function of the library when the program uses it: most programs use few of them.
+    void define_when_used(std::uint32_t id, const ast::FunctionDecl* decl);
     /// Places `this`, the result slot and the parameters of `id` in the frame, and names them.
     [[nodiscard]] std::vector<ParamSlot> bind_parameters(std::uint32_t id);
     /// What a constructor, destructor or implicit member function does before its written body, which goes

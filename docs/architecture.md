@@ -126,7 +126,7 @@ The parser does not fail on valid code that cannot run yet. Instead, it records 
 
 ## The standard library
 
-The library is written in the cppi subset of C++ and compiled together with the player's code. The prelude (`src/library/Prelude.cpp`: `std::cout`, `std::string`, `std::vector`, `std::pair`, the exceptions) goes with every program. The rest is in parts, a file for each topic (`Algorithms.cpp`, `Associative.cpp`, `Streams.cpp`...): `LibraryParts` adds to a program those whose names it uses, and the ones that these use, so a short program does not pay for what it does not name.
+The library is written in the cppi subset of C++ and compiled together with the player's code. The prelude (`src/library/Prelude.cpp`: `std::cout`, `std::string`, `std::vector`, `std::pair`, the exceptions) goes with every program. The rest is in parts, a file for each topic (`Algorithms.cpp`, `Associative.cpp`, `Streams.cpp`...): `LibraryParts` adds to a program those whose names it uses, and the ones that these use, so a short program does not pay for what it does not name. Of each part only the functions that the program uses are bound: the bodies of the rest wait in `PendingBodies`, as those of templates do.
 
 Each one is parsed once per thread and bound under a `LibraryScope`: its features are never gated (a C++98 level can use `std::vector` even though the vector uses templates internally), and any error inside it is reported at the player's call site. A few operations that cannot be written in C++ (printing, index checks, starting a thread) are VM *intrinsics*. See [ADR 0008](adr/0008-standard-library-prelude.md).
 

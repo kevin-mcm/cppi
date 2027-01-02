@@ -5,6 +5,9 @@
 /// @date 2027-01-01
 
 #include "library/LibraryParts.hpp"
+#include "library/Prelude.hpp"
+#include "parse/Parser.hpp"
+#include "sema/Analyzer.hpp"
 #include "support/ProgramRunner.hpp"
 
 #include <gtest/gtest.h>
@@ -31,6 +34,18 @@ std::vector<Topic> parts_of(std::string_view program, Standard standard = Standa
 }
 
 using Topics = std::vector<Topic>;
+
+/// How many functions of the library have a body once `program` is analysed.
+std::size_t functions_bound_for(std::string_view program) {
+    parse::Parser parser;
+    const parse::ParseResult prelude = parser.parse(library::Prelude::source());
+    const parse::ParseResult parsed = parser.parse(program);
+    const HostRegistry host;
+    const Options options;
+    const sema::AnalysisResult analysis = sema::Analyzer(host, options).analyze(parsed.unit, {&prelude.unit});
+    return static_cast<std::size_t>(std::ranges::count_if(
+        analysis.program.functions, [](const sema::BoundFunction& f) { return f.library && f.defined; }));
+}
 
 TEST(LibraryParts, AProgramThatNamesNothingOfThemGetsNone) {
     EXPECT_EQ(parts_of("void f() {} int main() { std::vector<int> v{1, 2}; std::cout << v.size(); }"), Topics{});
@@ -114,6 +129,15 @@ TEST(LibraryParts, EachNameCanBeUsedAlone) {
                 << name;
         }
     }
+}
+
+TEST(LibraryParts, AFunctionOfTheLibraryWaitsUntilTheProgramUsesIt) {
+    const std::size_t none = functions_bound_for("int main() {}");
+    const std::size_t one = functions_bound_for("int main() { std::string note; }");
+    const std::size_t more = functions_bound_for("int main() { std::string note(3, 'a'); note += note.substr(1); }");
+    EXPECT_LT(none, one);
+    EXPECT_LT(one, more);
+    EXPECT_LT(none, 40U);  // every program pays for these
 }
 
 }  // namespace

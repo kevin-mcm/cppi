@@ -26,7 +26,7 @@ The rest of the everyday library, and the parts of the language that it needs.
 - The debugger shows the elements of every container.
 
 ### Changed
-- The library is made of parts: a program only compiles those whose names it uses, so that a short one takes the same time as before.
+- The library is made of parts: a program only compiles those whose names it uses, and of their functions, those that it calls.
 - A feature that a game does not lock can be used by its players, as always: lock the new ones in the levels that should not have them.
 - A `constexpr` variable whose value is not known before the program runs gives E0216, and an object that holds a reference or something `const` cannot be assigned (E0237).
 - A constructor marked `explicit` is no longer used to convert an argument or the value of `Box b = 3;`.
