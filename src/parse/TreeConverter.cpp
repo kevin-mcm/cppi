@@ -11,6 +11,7 @@
 #include "parse/IntegerLiteralParser.hpp"
 #include "parse/NodeFeatureMap.hpp"
 #include "parse/TreeSitterUtils.hpp"
+#include "support/DiagnosticFactory.hpp"
 #include "support/NumberFormat.hpp"
 
 #include <algorithm>
@@ -324,16 +325,14 @@ std::optional<ast::Stmt> TreeConverter::convert_namespace(TSNode node) const {
     for (const TSNode child : named_children(body)) {
         convert_statement(child, inside);
     }
-    std::optional<ast::Stmt> out;
     for (auto it = path.rbegin(); it != path.rend(); ++it) {
         ast::NamespaceDef ns;
         ns.name = std::move(*it);
         ns.name_range = range_of(ts_node_is_null(name) ? ts_node_child(node, 0) : name);
         ns.is_inline = ts_node_is_null(name) || has_child_kind(node, "inline");
         ns.body = std::move(inside);
-        out = make_stmt(node, std::move(ns));
         inside.clear();
-        inside.push_back(std::move(*out));
+        inside.push_back(make_stmt(node, std::move(ns)));
     }
     return std::move(inside.front());
 }
@@ -2235,6 +2234,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (!decoded || decoded->size() != 1) {
             return unsupported_expr(node);
         }
+        check_escapes(node);
         return {range, ast::CharLiteral{static_cast<signed char>((*decoded)[0])}};
     }
     if (kind == "string_literal") {
@@ -2246,6 +2246,7 @@ ast::Expr TreeConverter::convert_expr(TSNode node) const {
         if (!decoded) {
             return unsupported_expr(node);
         }
+        check_escapes(node);
         return {range, ast::StringLiteral{std::move(*decoded)}};
     }
     if (kind == "raw_string_literal") {  // `R"(C:\new)"`, `R"end(a)b)end"`
@@ -2731,9 +2732,10 @@ ast::Expr TreeConverter::convert_call(TSNode node) const {
                 return unsupported_expr(node);
             }
             ast::CastExpr cast;
-            cast.kind = spelling == "static_cast"    ? ast::CastKind::Static
-                        : spelling == "dynamic_cast" ? ast::CastKind::Dynamic
-                                                     : ast::CastKind::Const;
+            cast.kind = ast::CastKind::Const;
+            if (spelling != "const_cast") {
+                cast.kind = spelling == "static_cast" ? ast::CastKind::Static : ast::CastKind::Dynamic;
+            }
             cast.type = std::move(targs->front());
             cast.operand = std::make_unique<ast::Expr>(std::move(call.args.front()));
             return {range, std::move(cast)};
@@ -2891,6 +2893,20 @@ ast::Expr TreeConverter::convert_lambda(TSNode node) const {
     fn->body = std::make_unique<ast::Stmt>(make_stmt(body, convert_block(body)));
     lambda.function = std::move(fn);
     return {range, std::move(lambda)};
+}
+
+void TreeConverter::check_escapes(TSNode literal) const {
+    constexpr std::size_t enough = 10;  // after that many, the others would say nothing new
+    for (const TSNode part : named_children(literal)) {
+        if (kind_of(part) != "escape_sequence" || EscapeDecoder::exists(text(part))) {
+            continue;
+        }
+        const SourceRange range = range_of(part);  // some code is converted twice, to see what it is
+        const bool told = std::ranges::find(warnings_, range, &Diagnostic::range) != warnings_.end();
+        if (!told && warnings_.size() < enough) {
+            warnings_.push_back(detail::DiagnosticFactory::unknown_escape(range, text(part)));
+        }
+    }
 }
 
 ast::Expr TreeConverter::convert_number(TSNode node) const {

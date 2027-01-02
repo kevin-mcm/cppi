@@ -20,6 +20,7 @@ Each diagnostic also carries a severity (`error`, `warning`, `note`) and a range
 | E0109 | `invalid-paste` | `left`, `right` | `##` joins two pieces that do not make one: `+` and `/`. |
 | E0110 | `expansion-too-large` | `limit` | The macros of the program write more than `limit` pieces of code. |
 | E0111 | `expanded-from` | `macro`, `text` | *Note* after a mistake in the code that a macro wrote: what the macro became (`'SIZE' becomes: 5;`). |
+| E0112 | `unknown-escape` | `escape` | *Warning*: a text or a character has a backslash before something that gives it no meaning, `"_/\_"`. The backslash is lost: `\\` writes one. |
 
 A mistake in the code that a macro wrote is reported where the macro is used.
 

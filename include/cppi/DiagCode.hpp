@@ -33,6 +33,7 @@ enum class DiagCode : std::uint16_t {
     InvalidPaste = 109,             ///< args: left, right (two pieces that `##` cannot join)
     ExpansionTooLarge = 110,        ///< args: limit (pieces of code that macros can write)
     ExpandedFrom = 111,             ///< note; args: macro, text (what the macro above became)
+    UnknownEscape = 112,            ///< warning; args: escape (`"\_"`: it has no meaning)
     // Semantic ----------------------------------------------------------
     UnknownFunction = 200,          ///< args: name, [suggestion]
     UnknownIdentifier = 201,        ///< args: name, [suggestion]

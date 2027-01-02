@@ -14,6 +14,8 @@
 #include "ast/Stmt.hpp"
 #include "ast/TranslationUnit.hpp"
 
+#include <cppi/Diagnostic.hpp>
+
 #include <tree_sitter/api.h>
 
 #include <optional>
@@ -31,7 +33,8 @@ class TreeConverter {
 public:
     /// @param source The source text the tree was parsed from (must outlive the
     /// converter).
-    explicit TreeConverter(std::string_view source) noexcept : source_(source) {}
+    TreeConverter(std::string_view source, std::vector<Diagnostic>& warnings) noexcept
+        : source_(source), warnings_(warnings) {}
 
     /// Converts the whole program from the tree's root.
     [[nodiscard]] ast::TranslationUnit convert_unit(TSNode root) const;
@@ -173,6 +176,8 @@ private:
     [[nodiscard]] ast::Expr unsupported_expr(TSNode node) const;
     /// A number literal node.
     [[nodiscard]] ast::Expr convert_number(TSNode node) const;
+    /// Gives a warning for each escape of `literal` that has no meaning, like `"\_"`.
+    void check_escapes(TSNode literal) const;
     /// A number literal from its spelling: integer or floating point.
     [[nodiscard]] ast::Expr convert_number_text(std::string_view spelling, SourceRange range) const;
     /// A literal with the suffix of a program or of the library: `100ms`, `"text"s`.
@@ -196,6 +201,8 @@ private:
 
     /// The source text.
     std::string_view source_;
+    /// What may be a mistake, as the compilers say.
+    std::vector<Diagnostic>& warnings_;
 };
 
 }  // namespace cppi::parse

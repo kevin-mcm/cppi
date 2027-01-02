@@ -24,6 +24,7 @@ std::string_view diag_key(DiagCode code) noexcept {
         case DiagCode::InvalidPaste: return "invalid-paste";
         case DiagCode::ExpansionTooLarge: return "expansion-too-large";
         case DiagCode::ExpandedFrom: return "expanded-from";
+        case DiagCode::UnknownEscape: return "unknown-escape";
         case DiagCode::UnknownFunction: return "unknown-function";
         case DiagCode::UnknownIdentifier: return "unknown-identifier";
         case DiagCode::ArgumentCountMismatch: return "argument-count-mismatch";

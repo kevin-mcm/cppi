@@ -53,6 +53,8 @@ public:
     [[nodiscard]] static Diagnostic expansion_too_large(SourceRange range, std::uint32_t limit);
     /// DiagCode::ExpandedFrom (E0111); note; args: macro, text.
     [[nodiscard]] static Diagnostic expanded_from(SourceRange range, std::string_view macro, std::string_view text);
+    /// DiagCode::UnknownEscape (E0112); warning; args: escape.
+    [[nodiscard]] static Diagnostic unknown_escape(SourceRange range, std::string_view escape);
 
     // --- 2xx semantic -----------------------------------------------------
     /// DiagCode::UnknownFunction (E0200); args: name, [suggestion].

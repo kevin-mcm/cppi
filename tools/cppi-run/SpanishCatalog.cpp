@@ -78,6 +78,7 @@ constexpr MessageEntry kDiagnostics[] = {
      "'.{member}' está fuera de lugar: los designadores nombran cada miembro una vez, en el orden de declaración, y "
      "los llevan todos los elementos o ninguno"},
     {"template-too-deep", "la plantilla '{template}' necesita demasiadas versiones de sí misma: comprueba que termine"},
+    {"unknown-escape", "'{escape}' no existe: para escribir una barra invertida, escribe '\\\\'"},
     {"unused-result", "no se usa el resultado de '{function}'"},
     {"deprecated-function", "'{function}' ya no debería usarse[: {reason}]"},
     {"not-polymorphic",

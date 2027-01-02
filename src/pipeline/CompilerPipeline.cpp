@@ -42,6 +42,7 @@ CompilerOutput CompilerPipeline::compile(std::string_view source) const {
         report(std::move(parsed.diagnostics));
         return output;
     }
+    report(std::move(parsed.warnings));
 
     std::vector<const ast::TranslationUnit*> parts{&prelude.unit};
     thread_local std::map<std::size_t, parse::ParseResult> library_parts;  // each one the first time that it is needed

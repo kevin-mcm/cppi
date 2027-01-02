@@ -78,7 +78,7 @@ ParseResult Parser::parse_once(std::string_view source, std::string_view program
         SyntaxChecker(result.diagnostics, kMaxSyntaxErrors).check(root);
         if (result.diagnostics.empty() && convert) {
             const MapScope places(map_);
-            result.unit = TreeConverter(program).convert_unit(root);
+            result.unit = TreeConverter(program, result.warnings).convert_unit(root);
         }
         return result;
     }
@@ -164,9 +164,9 @@ ParseResult Parser::parse_once(std::string_view source, std::string_view program
         return result;
     }
     const MapScope places(map_);
-    const TreeConverter top(program);
+    const TreeConverter top(program, result.warnings);
     wrapped.replace(1, program.size(), program);
-    const TreeConverter inner(wrapped);
+    const TreeConverter inner(wrapped, result.warnings);
     for (const Item& item : items) {
         if (item.from_block) {
             const FirstRowShift shift(1);

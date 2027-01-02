@@ -90,6 +90,10 @@ Diagnostic DiagnosticFactory::expanded_from(SourceRange range, std::string_view 
                 Severity::Note);
 }
 
+Diagnostic DiagnosticFactory::unknown_escape(SourceRange range, std::string_view escape) {
+    return make(DiagCode::UnknownEscape, range, {{"escape", std::string(escape)}}, Severity::Warning);
+}
+
 Diagnostic DiagnosticFactory::unknown_function(SourceRange range, const std::string& name,
                                                const std::optional<std::string>& suggestion) {
     return make(DiagCode::UnknownFunction, range, name_with_suggestion(name, suggestion));

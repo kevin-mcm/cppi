@@ -8,11 +8,13 @@
 #include "support/ProgramTable.hpp"
 
 using namespace cppi;
+using cppi_test::completes;
 using cppi_test::Mistake;
 using cppi_test::Mistakes;
 using cppi_test::row_name;
 using cppi_test::Sample;
 using cppi_test::Samples;
+using cppi_test::standard;
 
 namespace {
 
@@ -1307,3 +1309,43 @@ int main() {}
 
 INSTANTIATE_TEST_SUITE_P(Syntax, Samples, testing::ValuesIn(kSamples), row_name);
 INSTANTIATE_TEST_SUITE_P(Syntax, Mistakes, testing::ValuesIn(kMistakes), row_name);
+
+// --- Escapes -----------------------------------------------------------------
+
+TEST(Escapes, OneThatDoesNotExistIsAWarningAndLosesItsBackslash) {
+    const auto r = completes(R"(std::cout << "a\_b" << '\d';)");
+    EXPECT_EQ(r.result.output, "a_bd");
+    const auto& found = r.compiled.diagnostics;
+    CPPI_REQUIRE(found.size() == 2U);
+    EXPECT_EQ(found[0].code, DiagCode::UnknownEscape);
+    EXPECT_EQ(found[0].severity, Severity::Warning);
+    CPPI_REQUIRE(found[0].args.size() == 1U);
+    EXPECT_EQ(std::get<std::string>(found[0].args[0].value), "\\_");
+    EXPECT_EQ(found[0].range.begin.column, 16U);  // the escape, not the whole text
+    EXPECT_EQ(found[0].range.end.column, 18U);
+    EXPECT_EQ(std::get<std::string>(found[1].args[0].value), "\\d");
+}
+
+TEST(Escapes, TheWarningIsGivenOnceForEachPlace) {
+    const auto inside = completes("#define HILL \"_/\\_\"\nstd::cout << HILL << HILL;");
+    EXPECT_EQ(inside.result.output, "_/__/_");
+    CPPI_REQUIRE(!inside.compiled.diagnostics.empty());
+    EXPECT_EQ(inside.compiled.diagnostics[0].code, DiagCode::UnknownEscape);
+
+    const auto in_template = completes(R"(
+        template <class T> void draw(T) { std::cout << "\_"; }
+        int main() { draw(1); draw('a'); })");
+    EXPECT_EQ(in_template.compiled.diagnostics.size(), 1U);
+}
+
+TEST(Escapes, ACharacterCanBeWrittenWithItsNumber) {
+    const auto r = completes(R"(std::cout << "caf\u00e9 \U0001F33E \x41\102\?";)");
+    EXPECT_EQ(r.result.output, "caf\xC3\xA9 \xF0\x9F\x8C\xBE AB?");
+    EXPECT_TRUE(r.compiled.diagnostics.empty());
+}
+
+TEST(Escapes, ARawTextHasNone) {
+    const auto r = completes(R"cpp(std::cout << R"(_/\_)";)cpp", standard(Standard::Cpp11));
+    EXPECT_EQ(r.result.output, "_/\\_");
+    EXPECT_TRUE(r.compiled.diagnostics.empty());
+}

@@ -78,6 +78,7 @@ constexpr MessageEntry kDiagnostics[] = {
      "'.{member}' is out of place: designators name members once, in declaration order, and all elements or none have "
      "one"},
     {"template-too-deep", "the template '{template}' needs too many versions of itself: check that it stops"},
+    {"unknown-escape", "'{escape}' does not exist: to write a backslash, write '\\\\'"},
     {"unused-result", "the result of '{function}' is not used"},
     {"deprecated-function", "'{function}' should not be used any more[: {reason}]"},
     {"not-polymorphic", "'{class}' has no virtual function: dynamic_cast cannot ask for the real class of its objects"},

@@ -23,11 +23,13 @@ The rest of the everyday library, and the parts of the language that it needs.
 - Attributes (C++11, feature `attributes`), with two warnings: E0244 `unused-result`, for the result of something `[[nodiscard]]` that nobody uses, and E0245 `deprecated-function`.
 - `for (x : object)` takes any class with `begin()` and `end()`, or with functions of those names, and its iterators can be objects.
 - New errors: E0246 `not-polymorphic`, and E0247 to E0250 about packs of arguments.
+- Warning E0112 `unknown-escape`: `"\_"` is a text with a `_`, as for the other compilers, and was said to be a feature that does not work yet. `"\u00e9"` and `"\U0001F33E"` write a character by its number.
 - The debugger shows the elements of every container.
 
 ### Changed
 - The library is made of parts: a program only compiles those whose names it uses, and of their functions, those that it calls.
 - A feature that a game does not lock can be used by its players, as always: lock the new ones in the levels that should not have them.
+- The value of a `constexpr` or `constinit` variable is computed while the program is compiled, and costs nothing when it runs.
 - A `constexpr` variable whose value is not known before the program runs gives E0216, and an object that holds a reference or something `const` cannot be assigned (E0237).
 - A constructor marked `explicit` is no longer used to convert an argument or the value of `Box b = 3;`.
 - Pointers are written as their address, and not as 1.
